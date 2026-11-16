@@ -19,11 +19,18 @@ export interface ContentRouteContext {
 
 type ContentPath = '/api/proxy' | '/api/img' | '/api/file'
 const STORAGE_KEY = 's1r:homeProxySettings'
-const COOLDOWN_MS = 30_000
+/** 探针要装下 DNS、TLS、预检和一次 GET，家用链路上 1 秒必然误判。 */
+const PROBE_TIMEOUT_MS = 3000
+/** 必须长于家庭端 15 秒的上游超时，否则只是慢的页面会被误当成节点故障。 */
+const CONTENT_TIMEOUT_MS = 20_000
+const FILE_TIMEOUT_MS = 30_000
+/** 家庭节点失败后的复核间隔；一次抖动只影响一两个请求。 */
+const BACKOFF_MS = [2_000, 5_000, 15_000, 30_000]
 const settingsListeners = new Set<() => void>()
 const statusListeners = new Set<() => void>()
 let settings = readSettings()
 let status: ContentProxyStatus = { route: 'cloudflare', available: null, error: null }
+let failures = 0
 let retryAt = 0
 let revision = 0
 let probe: { controller: AbortController; promise: Promise<ContentProxyStatus> } | null = null
@@ -75,8 +82,15 @@ function resetRoute(): void {
   revision += 1
   probe?.controller.abort()
   probe = null
+  failures = 0
   retryAt = 0
   publish({ route: 'cloudflare', available: null, error: null })
+}
+
+function markDown(error: string): void {
+  failures += 1
+  retryAt = Date.now() + BACKOFF_MS[Math.min(failures, BACKOFF_MS.length) - 1]!
+  publish({ route: 'cloudflare', available: false, error })
 }
 
 subscribeAppToken(resetRoute)
@@ -90,7 +104,7 @@ export async function probeHomeProxy(): Promise<ContentProxyStatus> {
   publish({ route: 'probing', available: null, error: null })
   const promise = (async () => {
     try {
-      await withDeadline(controller, 1000, async () => {
+      await withDeadline(controller, PROBE_TIMEOUT_MS, async () => {
         const token = await getAppToken()
         if (controller.signal.aborted) throw new Error('探测超时')
         const response = await fetch(`${address}/api/health`, {
@@ -103,12 +117,13 @@ export async function probeHomeProxy(): Promise<ContentProxyStatus> {
           throw new Error('家庭代理协议不匹配')
         }
       })
-      if (revision === currentRevision) publish({ route: 'home', available: true, error: null })
-    } catch (error) {
       if (revision === currentRevision) {
-        retryAt = Date.now() + COOLDOWN_MS
-        publish({ route: 'cloudflare', available: false, error: error instanceof Error ? error.message : '家庭代理不可用' })
+        failures = 0
+        retryAt = 0
+        publish({ route: 'home', available: true, error: null })
       }
+    } catch (error) {
+      if (revision === currentRevision) markDown(error instanceof Error ? error.message : '家庭代理不可用')
     } finally {
       if (revision === currentRevision) probe = null
     }
@@ -129,8 +144,7 @@ function markHomeUnavailable(origin: string): void {
   revision += 1
   probe?.controller.abort()
   probe = null
-  retryAt = Date.now() + COOLDOWN_MS
-  publish({ route: 'cloudflare', available: false, error: '家庭代理请求失败，已回退 Cloudflare' })
+  markDown('家庭代理请求失败，已回退 Cloudflare')
 }
 
 export async function routedContentFetch(
@@ -142,7 +156,7 @@ export async function routedContentFetch(
   const method = init.method?.toUpperCase() ?? 'GET'
   let response: Response
   try {
-    response = await withDeadline(new AbortController(), path === '/api/file' ? 30_000 : 8000, async (signal) => {
+    response = await withDeadline(new AbortController(), path === '/api/file' ? FILE_TIMEOUT_MS : CONTENT_TIMEOUT_MS, async (signal) => {
       const fetched = await fetch(`${origin}${endpoint}`, {
         ...init, credentials: 'omit', redirect: 'error', signal,
       })
@@ -155,7 +169,8 @@ export async function routedContentFetch(
     route.origin = ''
     return fetch(endpoint, init)
   }
-  if (response.status === 502 || response.status === 503 || response.status === 504) {
+  // 家庭端自身的错误响应都带 x-s1-error（进程仍在，问题在上游）；没有该头的 5xx 才是节点故障。
+  if (response.status >= 500 && !response.headers.has('x-s1-error')) {
     markHomeUnavailable(origin)
     if (method === 'GET' && route.allowFallback) {
       route.origin = ''
@@ -166,19 +181,20 @@ export async function routedContentFetch(
 }
 
 export function startContentProxyLifecycle(): () => void {
-  const refresh = () => {
-    if (document.visibilityState === 'hidden' || probe) return
-    resetRoute()
+  // 已确认可用时不做任何复核：内容请求本身就是健康信号，真失效会由请求降级。
+  const recheck = () => {
+    if (document.visibilityState === 'hidden' || probe || status.available === true) return
+    retryAt = 0
     void probeHomeProxy()
   }
-  window.addEventListener('online', refresh)
-  window.addEventListener('focus', refresh)
-  document.addEventListener('visibilitychange', refresh)
+  window.addEventListener('online', recheck)
+  window.addEventListener('focus', recheck)
+  document.addEventListener('visibilitychange', recheck)
   void probeHomeProxy()
   return () => {
-    window.removeEventListener('online', refresh)
-    window.removeEventListener('focus', refresh)
-    document.removeEventListener('visibilitychange', refresh)
+    window.removeEventListener('online', recheck)
+    window.removeEventListener('focus', recheck)
+    document.removeEventListener('visibilitychange', recheck)
   }
 }
 

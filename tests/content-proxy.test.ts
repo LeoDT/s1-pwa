@@ -69,15 +69,15 @@ describe('家庭代理选路', () => {
     expect(api.getContentProxyStatus().error).toContain('401')
   })
 
-  it('探针超时覆盖响应体读取，冷却后可重新尝试', async () => {
+  it('探针超时覆盖响应体读取，退避后可重新尝试', async () => {
     vi.useFakeTimers()
     configure()
     fetchMock.mockResolvedValue({ ok: true, json: () => new Promise(() => {}) })
     const pending = api.captureContentRoute()
-    await vi.advanceTimersByTimeAsync(1001)
+    await vi.advanceTimersByTimeAsync(3001)
     expect((await pending).origin).toBe('')
     expect(api.getContentProxyStatus().available).toBe(false)
-    await vi.advanceTimersByTimeAsync(30_001)
+    await vi.advanceTimersByTimeAsync(2001)
     fetchMock.mockResolvedValue(health())
     expect((await api.captureContentRoute()).origin).toBe('https://home.example')
   })
@@ -116,10 +116,21 @@ describe('家庭代理选路', () => {
     expect(await response.text()).toBe('cf')
   })
 
-  it.each([502, 503, 504])('家庭HTTP %i 时GET可回退', async (status) => {
+  it.each([502, 503, 504])('节点级 HTTP %i（无 x-s1-error）时 GET 可回退', async (status) => {
     configure()
     fetchMock.mockResolvedValueOnce(health()).mockResolvedValueOnce(new Response('', { status })).mockResolvedValueOnce(new Response('cf'))
     expect(await (await api.routedContentFetch('/api/file', '?u=file', {}, await api.captureContentRoute())).text()).toBe('cf')
+  })
+
+  it('家庭端带 x-s1-error 的上游错误不降级节点', async () => {
+    configure()
+    fetchMock
+      .mockResolvedValueOnce(health())
+      .mockResolvedValueOnce(new Response('', { status: 502, headers: { 'x-s1-error': 'upstream_error' } }))
+    const route = await api.captureContentRoute()
+    expect((await api.routedContentFetch('/api/proxy', '?u=page', {}, route)).status).toBe(502)
+    expect(api.getContentProxyStatus()).toMatchObject({ route: 'home', available: true })
+    expect((await api.captureContentRoute()).origin).toBe('https://home.example')
   })
 
   it.each([401, 403])('家庭HTTP %i 不做节点回退', async (status) => {
@@ -161,19 +172,33 @@ describe('家庭代理选路', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 
-  it('联网/回前台重新探测，清理生命周期监听后不再探测', async () => {
+  it('健康时不重复复核；降级后联网/回前台立即重试，清理监听后不再探测', async () => {
     configure()
     fetchMock.mockImplementation(async () => health())
     const stop = api.startContentProxyLifecycle()
     await api.probeHomeProxy()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
     window.dispatchEvent(new Event('online'))
-    await api.probeHomeProxy()
     window.dispatchEvent(new Event('focus'))
-    await api.probeHomeProxy()
-    expect(fetchMock).toHaveBeenCalledTimes(3)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    fetchMock.mockRejectedValue(new TypeError('offline'))
+    const route = await api.captureContentRoute()
+    await expect(api.routedContentFetch('/api/proxy', '?u=page', {}, route)).rejects.toThrow('offline')
+    expect(api.getContentProxyStatus()).toMatchObject({ route: 'cloudflare', available: false })
+
+    fetchMock.mockImplementation(async () => health())
+    window.dispatchEvent(new Event('focus'))
+    await vi.waitFor(() => expect(api.getContentProxyStatus().available).toBe(true))
+    expect((await api.captureContentRoute()).origin).toBe('https://home.example')
+
     stop()
+    fetchMock.mockClear()
     window.dispatchEvent(new Event('focus'))
-    expect(fetchMock).toHaveBeenCalledTimes(3)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it('家庭节点可用时历史与配置API仍固定同源', async () => {
