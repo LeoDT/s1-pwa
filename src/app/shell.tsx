@@ -4,6 +4,7 @@ import { History, Keyboard, Settings } from 'lucide-react'
 import { Dialog } from '@/components/Dialog'
 import { SettingsSheet } from '@/features/settings/SettingsSheet'
 import { SHORTCUT_GROUPS } from '@/features/browse/keyboard'
+import { useHistorySyncing } from '@/features/progress/useHistorySyncing'
 import { useHeaderHidden, useSetHeaderHidden, useSettingsOpen, useSetSettingsOpen } from './chrome'
 import { useMediaQuery } from '@/lib/useMediaQuery'
 import { cn } from '@/lib/utils'
@@ -19,6 +20,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const headerHidden = useHeaderHidden()
   const setHeaderHidden = useSetHeaderHidden()
   const wide = useMediaQuery('(min-width: 1024px)')
+  const syncing = useHistorySyncing()
   const [helpOpen, setHelpOpen] = useState(false)
 
   const inHistory = pathname === '/history' || pathname.startsWith('/history/')
@@ -54,16 +56,23 @@ export function Shell({ children }: { children: ReactNode }) {
         ) : null}
         <button
           type="button"
-          aria-label="浏览历史"
-          title="浏览历史"
+          aria-label={syncing ? '浏览历史（正在同步）' : '浏览历史'}
+          title={syncing ? '正在同步浏览历史…' : '浏览历史'}
+          aria-busy={syncing || undefined}
           aria-current={inHistory ? 'page' : undefined}
           onClick={() => void navigate({ to: '/history', replace: isBrowse })}
           className={cn(
-            'inline-flex size-11 items-center justify-center rounded-md transition-colors duration-[var(--motion-press)] hover:bg-panel-light active:bg-panel-light',
+            'relative inline-flex size-11 items-center justify-center rounded-md transition-colors duration-[var(--motion-press)] hover:bg-panel-light active:bg-panel-light',
             inHistory ? 'text-accent-strong' : 'text-text',
           )}
         >
           <History size={20} />
+          {syncing ? (
+            <span
+              aria-hidden
+              className="absolute right-2.5 top-2.5 size-1.5 rounded-full bg-accent-strong motion-safe:animate-pulse"
+            />
+          ) : null}
         </button>
         <button
           type="button"

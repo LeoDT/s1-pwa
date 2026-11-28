@@ -3,7 +3,7 @@ import { emptyProgress, mergeProgressRows, progressUpdatedAt, sameProgress, toPr
 import { idbAll, idbGet, idbTransact } from './db'
 import { fetchHistory, fetchHistoryIndex } from './historyApi'
 import { queueProgress } from './outbox'
-import { invalidateProgressOperations, notifyProgress, progressGeneration } from './progressEvents'
+import { beginHistorySync, invalidateProgressOperations, notifyProgress, progressGeneration } from './progressEvents'
 
 export { clearServerHistory, deleteServerProgress, fetchHistory, fetchHistoryIndex, putServerProgress } from './historyApi'
 export { subscribeProgress } from './progressEvents'
@@ -103,13 +103,18 @@ export async function loadProgressIndex(): Promise<ProgressIndexRow[]> {
 }
 
 export async function syncHistoryMirror(limit = 100, shouldContinue: () => boolean = () => true): Promise<ProgressRow[]> {
-  const generation = progressGeneration()
-  const isCurrent = () => generation === progressGeneration() && shouldContinue()
-  const rows = await fetchHistory(limit)
-  if (!isCurrent()) return []
-  await mergeProgress(rows, isCurrent)
-  const index = await fetchHistoryIndex()
-  if (!isCurrent()) return []
-  await mergeProgress(index.map((entry) => ({ ...emptyProgress(entry.tid), ...entry })), isCurrent)
-  return (await loadProgress()).slice(0, limit)
+  const endSync = beginHistorySync()
+  try {
+    const generation = progressGeneration()
+    const isCurrent = () => generation === progressGeneration() && shouldContinue()
+    const rows = await fetchHistory(limit)
+    if (!isCurrent()) return []
+    await mergeProgress(rows, isCurrent)
+    const index = await fetchHistoryIndex()
+    if (!isCurrent()) return []
+    await mergeProgress(index.map((entry) => ({ ...emptyProgress(entry.tid), ...entry })), isCurrent)
+    return (await loadProgress()).slice(0, limit)
+  } finally {
+    endSync()
+  }
 }

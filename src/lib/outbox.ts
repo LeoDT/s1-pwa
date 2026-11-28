@@ -2,7 +2,7 @@ import type { ProgressRow, Session } from '@shared/types'
 import { emptyProgress, mergeProgressRows, progressUpdatedAt, sameProgress } from '@shared/progress'
 import { idbAll, idbGet, idbTransact } from './db'
 import { putServerProgress } from './historyApi'
-import { notifyProgress, progressGeneration } from './progressEvents'
+import { beginHistorySync, notifyProgress, progressGeneration } from './progressEvents'
 
 const STORE = 'outbox'
 const PROGRESS_STORE = 'progress'
@@ -53,22 +53,28 @@ export async function flushProgress(options: { keepalive?: boolean; shouldContin
   const generation = progressGeneration()
   const isCurrent = () => generation === progressGeneration() && (options.shouldContinue?.() ?? true)
   const items = (await idbAll<PendingProgress>(STORE)).sort((a, b) => progressUpdatedAt(a.row) - progressUpdatedAt(b.row))
+  if (items.length === 0) return 0
   let sent = 0
-  for (const item of items) {
-    if (!isCurrent()) break
-    const session = await idbGet<Session>('kv', 'session')
-    if (!isCurrent()) break
-    if (session?.uid !== item.accountId) continue
-    try {
-      await putServerProgress(item.row, options.keepalive ?? false, item.accountId)
-    } catch {
-      break
+  const endSync = beginHistorySync()
+  try {
+    for (const item of items) {
+      if (!isCurrent()) break
+      const session = await idbGet<Session>('kv', 'session')
+      if (!isCurrent()) break
+      if (session?.uid !== item.accountId) continue
+      try {
+        await putServerProgress(item.row, options.keepalive ?? false, item.accountId)
+      } catch {
+        break
+      }
+      if (!isCurrent()) break
+      await removePendingIfCurrent(item)
+      sent += 1
     }
-    if (!isCurrent()) break
-    await removePendingIfCurrent(item)
-    sent += 1
+    return sent
+  } finally {
+    endSync()
   }
-  return sent
 }
 
 async function removePendingIfCurrent(item: PendingProgress): Promise<void> {
