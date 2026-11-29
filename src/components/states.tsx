@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react'
 import { AlertCircle, Inbox } from 'lucide-react'
+import { VerificationButton } from './VerificationButton'
+import { isVerificationRequired } from '@/lib/verification'
 
 export function ListSkeleton({ rows = 8 }: { rows?: number }) {
   return (
@@ -46,16 +48,23 @@ export function ErrorState({
   message,
   onRetry,
   action,
+  error,
 }: {
   message: string
   onRetry?: () => void
   action?: ReactNode
+  /** 传入原始错误时，人机验证类错误会显示「去验证」而不是普通重试 */
+  error?: unknown
 }) {
+  const needsVerification = isVerificationRequired(error)
+
   return (
     <div className="flex flex-col items-center gap-3 px-6 py-16 text-center">
       <AlertCircle size={22} className="text-danger" />
       <p className="text-body text-danger">{message}</p>
-      {onRetry ? (
+      {needsVerification ? (
+        <VerificationButton onVerified={onRetry} />
+      ) : onRetry ? (
         <button
           type="button"
           onClick={onRetry}

@@ -7,6 +7,8 @@ export const MOBILE_UA =
 
 export const HTML_ACCEPT = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
 
+export const ACCEPT_LANGUAGE = 'zh-CN,zh;q=0.9'
+
 export function base64UrlEncode(input: string | Uint8Array): string {
   const bytes = typeof input === 'string' ? new TextEncoder().encode(input) : input
   let binary = ''

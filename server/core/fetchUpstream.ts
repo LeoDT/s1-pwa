@@ -1,7 +1,9 @@
+import { mergeCookieHeaders } from './cookies'
 import { fail } from './http'
 import { isPublicHost } from './net'
 import { isUpstreamHost } from './proxy'
-import { MOBILE_UA } from './upstream'
+import { ACCEPT_LANGUAGE, MOBILE_UA } from './upstream'
+import { isWafChallenge, WAF_VERIFICATION_REQUIRED, type WafBridge } from './waf'
 
 const DEFAULT_MAX_HOPS = 4
 
@@ -25,6 +27,8 @@ interface FetchUpstreamOptions {
   maxBytes: number
   /** 错误文案用，如「图片」「附件」 */
   label: string
+  /** 家庭代理的 WAF 状态；Cloudflare 侧不传 */
+  waf?: WafBridge
   maxHops?: number
   /** 返回非 null 表示内容类型不合法，直接作为错误响应 */
   validateContentType?: (contentType: string) => Response | null
@@ -40,6 +44,7 @@ export async function fetchUpstreamAsset(
 ): Promise<UpstreamResult> {
   const { target, maxBytes, label } = options
   const maxHops = options.maxHops ?? DEFAULT_MAX_HOPS
+  const profile = options.waf?.profile()
 
   if (!isPublicHost(target.hostname)) {
     return { ok: false, response: fail(400, 'blocked_address', '不允许该地址') }
@@ -47,12 +52,17 @@ export async function fetchUpstreamAsset(
 
   let current = target
   for (let hop = 0; hop <= maxHops; hop += 1) {
+    const upstreamHost = isUpstreamHost(current.hostname)
     const headers = new Headers({
-      'user-agent': MOBILE_UA,
+      'user-agent': profile?.userAgent ?? MOBILE_UA,
       referer: 'https://stage1st.com/2b/',
       accept: options.accept,
     })
-    if (options.cookie && isUpstreamHost(current.hostname)) headers.set('cookie', options.cookie)
+    headers.set('accept-language', profile?.acceptLanguage ?? ACCEPT_LANGUAGE)
+    if (upstreamHost) {
+      const cookie = mergeCookieHeaders(options.cookie, options.waf?.cookieHeader())
+      if (cookie) headers.set('cookie', cookie)
+    }
 
     let upstream: Response
     try {
@@ -60,6 +70,16 @@ export async function fetchUpstreamAsset(
     } catch {
       return { ok: false, response: fail(502, 'upstream_error', `${label}源不可达`) }
     }
+
+    if (upstreamHost && isWafChallenge(upstream)) {
+      await upstream.body?.cancel().catch(() => undefined)
+      options.waf?.invalidate()
+      return {
+        ok: false,
+        response: fail(502, WAF_VERIFICATION_REQUIRED, `${label}源要求人机验证`),
+      }
+    }
+    if (upstreamHost) options.waf?.capture(upstream.headers)
 
     if (upstream.status >= 300 && upstream.status < 400) {
       const location = upstream.headers.get('location')

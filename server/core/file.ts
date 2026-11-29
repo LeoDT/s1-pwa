@@ -16,6 +16,7 @@ export async function handleFile(request: Request, deps: ProxyDeps, url: URL): P
   const result = await fetchUpstreamAsset({
     target,
     cookie: request.headers.get('x-s1-cookie'),
+    waf: deps.waf,
     accept: '*/*',
     maxBytes: MAX_BYTES,
     label: '附件',

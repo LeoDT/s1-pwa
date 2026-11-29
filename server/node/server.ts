@@ -2,14 +2,14 @@ import { createServer, type IncomingMessage } from 'node:http'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { ReadableStream } from 'node:stream/web'
-import type { ProxyDeps } from '../core/env'
+import type { NodeProxyDeps } from './app'
 import { fail } from '../core/http'
 import { handleHomeProxy, type ProxyConfig } from './app'
 import { createS1Fetch } from './upstream'
 
 const MAX_REQUEST_BYTES = 16 * 1024
 
-export function createProxyServer(config: ProxyConfig, deps: ProxyDeps = { fetch: createS1Fetch() }) {
+export function createProxyServer(config: ProxyConfig, deps: NodeProxyDeps = { fetch: createS1Fetch() }) {
   let active = 0
   return createServer({ maxHeaderSize: 32 * 1024, requestTimeout: 20_000, headersTimeout: 10_000 }, async (incoming, outgoing) => {
     const started = Date.now()

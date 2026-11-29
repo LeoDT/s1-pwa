@@ -441,7 +441,7 @@ export function ThreadPane({ tid, page, query, forumId, fromHistory = false }: T
           {showPending ? <PostSkeleton /> : null}
 
           {query.isError ? (
-            <ErrorState message={errorMessage(query.error)} onRetry={() => void query.refetch()} />
+            <ErrorState message={errorMessage(query.error)} error={query.error} onRetry={() => void query.refetch()} />
           ) : null}
 
           {displayedData ? (

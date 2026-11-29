@@ -1,6 +1,8 @@
 import type { ProxyDeps } from './env'
+import { mergeCookieHeaders, serializeSetCookies } from './cookies'
 import { fail, json } from './http'
-import { base64UrlEncode, HTML_ACCEPT, MOBILE_UA } from './upstream'
+import { ACCEPT_LANGUAGE, HTML_ACCEPT, MOBILE_UA } from './upstream'
+import { isWafChallenge, isWafCookie, WAF_VERIFICATION_REQUIRED } from './waf'
 
 const UPSTREAM_TIMEOUT_MS = 15_000
 const MAX_POST_BYTES = 16 * 1024
@@ -37,16 +39,18 @@ export async function handleProxy(request: Request, deps: ProxyDeps, url: URL): 
     if (body.length > MAX_POST_BYTES) return fail(413, 'too_large', '请求体过大')
   }
 
+  const profile = deps.waf?.profile()
   const headers = new Headers({
-    'user-agent': MOBILE_UA,
-    'accept-language': 'zh-CN,zh;q=0.9',
+    'user-agent': profile?.userAgent ?? MOBILE_UA,
+    'accept-language': profile?.acceptLanguage ?? ACCEPT_LANGUAGE,
     accept: HTML_ACCEPT,
     'accept-encoding': 'gzip, br',
   })
 
-  // 只转发 S1 凭证给白名单上游，绝不透传浏览器自带的 Cookie 头
-  const cookies = request.headers.get('x-s1-cookie')
-  if (cookies) headers.set('cookie', cookies)
+  // 只转发 S1 凭证给白名单上游，绝不透传浏览器自带的 Cookie 头；
+  // 服务端 WAF clearance 放在后段，同名时优先于客户端 jar。
+  const cookie = mergeCookieHeaders(request.headers.get('x-s1-cookie'), deps.waf?.cookieHeader())
+  if (cookie) headers.set('cookie', cookie)
   if (request.method === 'POST') {
     headers.set('content-type', request.headers.get('content-type') ?? 'application/x-www-form-urlencoded')
   }
@@ -78,6 +82,26 @@ export async function handleProxy(request: Request, deps: ProxyDeps, url: URL): 
     'x-upstream-url': target.toString(),
     'x-upstream-status': String(upstream.status),
   })
+
+  if (isWafChallenge(upstream)) {
+    await upstream.body?.cancel().catch(() => undefined)
+    deps.waf?.invalidate()
+    console.log(
+      JSON.stringify({
+        event: 'waf_challenge',
+        status: upstream.status,
+        method: request.method,
+        upstream: target.pathname,
+      }),
+    )
+    responseHeaders.set('x-s1-error', WAF_VERIFICATION_REQUIRED)
+    return json(
+      { ok: false, code: WAF_VERIFICATION_REQUIRED, message: 'S1 要求人机验证' },
+      { status: 502, headers: responseHeaders },
+    )
+  }
+
+  deps.waf?.capture(upstream.headers)
 
   // 上游 5xx（Discuz 的 system_error / 限流页）不直接透传 HTML，转成可读的诊断错误
   if (upstream.status >= 500) {
@@ -112,7 +136,8 @@ export async function handleProxy(request: Request, deps: ProxyDeps, url: URL): 
     )
   }
 
-  const setCookies = serializeSetCookies(upstream.headers)
+  // WAF 自己的 acw_* / cdn_sec_* 由家庭代理保存，不进入客户端 jar。
+  const setCookies = serializeSetCookies(upstream.headers, (cookie) => !isWafCookie(cookie.name))
   if (setCookies) responseHeaders.set('x-s1-set-cookie', setCookies)
 
   if (upstream.status >= 300 && upstream.status < 400) {
@@ -136,12 +161,6 @@ export async function handleProxy(request: Request, deps: ProxyDeps, url: URL): 
   return new Response(upstream.body, { status: upstream.status, headers: responseHeaders })
 }
 
-interface SerializableCookie {
-  name: string
-  value: string
-  expires?: number
-}
-
 /** 把上游错误页压成一行人话，便于在日志/提示里定位 */
 function summarizeErrorBody(html: string): string {
   const text = html
@@ -151,41 +170,4 @@ function summarizeErrorBody(html: string): string {
     .replace(/\s+/g, ' ')
     .trim()
   return text.slice(0, 160)
-}
-
-function serializeSetCookies(headers: Headers): string | null {
-  const raw =
-    typeof headers.getSetCookie === 'function'
-      ? headers.getSetCookie()
-      : ([] as string[]).concat(headers.get('set-cookie') ?? [])
-
-  const cookies = raw.map(parseSetCookie).filter((cookie): cookie is SerializableCookie => cookie !== null)
-  if (cookies.length === 0) return null
-
-  return base64UrlEncode(JSON.stringify(cookies))
-}
-
-function parseSetCookie(header: string): SerializableCookie | null {
-  const [pair, ...attributes] = header.split(';')
-  const separator = pair?.indexOf('=') ?? -1
-  if (!pair || separator <= 0) return null
-
-  const name = pair.slice(0, separator).trim()
-  const value = pair.slice(separator + 1).trim()
-  if (!name) return null
-
-  let expires: number | undefined
-  for (const attribute of attributes) {
-    const [key, rawValue] = attribute.split('=')
-    const attributeName = key?.trim().toLowerCase()
-    if (attributeName === 'max-age' && rawValue) {
-      const seconds = Number.parseInt(rawValue.trim(), 10)
-      if (Number.isFinite(seconds)) expires = Date.now() + seconds * 1000
-    } else if (attributeName === 'expires' && rawValue && expires === undefined) {
-      const parsed = Date.parse(rawValue.trim())
-      if (Number.isFinite(parsed)) expires = parsed
-    }
-  }
-
-  return expires === undefined ? { name, value } : { name, value, expires }
 }

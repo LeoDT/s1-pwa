@@ -13,6 +13,15 @@ describe('错误文案映射', () => {
     expect(errorMessage(new ApiError('bad_response', 'x', 502))).toBe('代理返回了无法识别的内容')
     expect(errorMessage(new ApiError('method_not_allowed', 'x', 405))).toBe('请求方法不受支持')
     expect(errorMessage(new ApiError('not_found', 'x', 404))).toBe('接口不存在')
+    expect(errorMessage(new ApiError('upstream_verification_required', 'S1 要求人机验证', 502))).toBe(
+      'S1 要求人机验证，请完成验证后重试',
+    )
+    expect(errorMessage(new ApiError('home_proxy_required', 'x', 503))).toBe(
+      'S1 要求人机验证，请先配置并启用家庭代理',
+    )
+    expect(errorMessage(new ApiError('verification_fingerprint_mismatch', 'x', 502))).toContain(
+      '浏览器指纹',
+    )
   })
 
   it('上游错误保留服务端给出的具体原因', () => {

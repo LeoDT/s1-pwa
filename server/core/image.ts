@@ -16,6 +16,7 @@ export async function handleImage(request: Request, deps: ProxyDeps, url: URL): 
   const result = await fetchUpstreamAsset({
     target,
     cookie: request.headers.get('x-s1-cookie'),
+    waf: deps.waf,
     accept: 'image/avif,image/webp,image/png,image/*,*/*;q=0.8',
     maxBytes: MAX_BYTES,
     label: '图片',

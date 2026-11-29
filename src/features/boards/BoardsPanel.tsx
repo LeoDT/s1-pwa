@@ -113,7 +113,7 @@ export function BoardsPanel({ active }: { active: boolean }) {
         <div className="space-y-3 pt-1">
           {showTreePending ? <ListSkeleton rows={2} /> : null}
           {tree.isError ? (
-            <ErrorState message={errorMessage(tree.error)} onRetry={() => void tree.refetch()} />
+            <ErrorState message={errorMessage(tree.error)} error={tree.error} onRetry={() => void tree.refetch()} />
           ) : null}
           {tree.data?.map((group) => (
             <div key={group.name} className="space-y-1">

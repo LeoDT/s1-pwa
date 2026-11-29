@@ -3,6 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { Session } from '@shared/types'
 import { fetchLoginPage, submitLogin, type LoginInput } from '@/lib/session'
 import { errorMessage } from '@/lib/errors'
+import { isVerificationRequired } from '@/lib/verification'
+import { VerificationButton } from '@/components/VerificationButton'
 import { useDeferredLoading } from '@/lib/useDeferredLoading'
 
 const LOCK_KEY = 's1r:loginBlockedUntil'
@@ -100,13 +102,17 @@ export function LoginForm({ onSuccess }: { onSuccess: () => void }) {
       {loginPage.isError ? (
         <div className="space-y-2 rounded-md border border-line bg-panel-light p-3">
           <p className="text-ui text-danger">{errorMessage(loginPage.error)}</p>
-          <button
-            type="button"
-            onClick={() => void loginPage.refetch()}
-            className="rounded-md border border-line bg-canvas px-3 py-1.5 text-ui"
-          >
-            重试
-          </button>
+          {isVerificationRequired(loginPage.error) ? (
+            <VerificationButton onVerified={() => void loginPage.refetch()} />
+          ) : (
+            <button
+              type="button"
+              onClick={() => void loginPage.refetch()}
+              className="rounded-md border border-line bg-canvas px-3 py-1.5 text-ui"
+            >
+              重试
+            </button>
+          )}
         </div>
       ) : null}
 
@@ -169,14 +175,18 @@ export function LoginForm({ onSuccess }: { onSuccess: () => void }) {
           {mutation.isError ? (
             <div className="space-y-2">
               <p className="text-ui text-danger">{errorMessage(mutation.error)}</p>
-              <button
-                type="button"
-                disabled={loginPage.isFetching}
-                onClick={() => { mutation.reset(); void loginPage.refetch() }}
-                className="min-h-11 rounded-md border border-line px-3 py-2 text-ui"
-              >
-                重新读取登录表单
-              </button>
+              {isVerificationRequired(mutation.error) ? (
+                <VerificationButton onVerified={() => { mutation.reset(); void loginPage.refetch() }} />
+              ) : (
+                <button
+                  type="button"
+                  disabled={loginPage.isFetching}
+                  onClick={() => { mutation.reset(); void loginPage.refetch() }}
+                  className="min-h-11 rounded-md border border-line px-3 py-2 text-ui"
+                >
+                  重新读取登录表单
+                </button>
+              )}
             </div>
           ) : null}
 

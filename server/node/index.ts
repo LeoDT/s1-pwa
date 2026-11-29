@@ -1,5 +1,7 @@
 import { readConfig } from './app'
 import { createProxyServer } from './server'
+import { createS1Fetch } from './upstream'
+import { WafSession } from './waf'
 
 const [major = 0, minor = 0] = process.versions.node.split('.').map(Number)
 if (major < 20 || (major === 20 && minor < 19)) {
@@ -9,7 +11,9 @@ if (major < 20 || (major === 20 && minor < 19)) {
 
 try {
   const config = readConfig(process.env)
-  const server = createProxyServer(config)
+  const fetch = createS1Fetch()
+  const waf = new WafSession(fetch, config.allowedOrigin)
+  const server = createProxyServer(config, { fetch, waf })
   server.on('error', (error: NodeJS.ErrnoException) => {
     console.error(`Proxy server error: ${error.code ?? 'unknown'}`)
     process.exitCode = 1

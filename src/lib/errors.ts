@@ -15,6 +15,10 @@ const CODE_MESSAGES: Record<string, string> = {
   upstream_timeout: 'S1 响应超时，请稍后重试',
   upstream_error: 'S1 返回异常，请稍后重试',
   upstream_blocked: 'S1 拒绝了这次请求（Discuz 安全校验），换一种网络或稍后重试',
+  upstream_verification_required: 'S1 要求人机验证，请完成验证后重试',
+  verification_fingerprint_mismatch: '验证已提交，但家庭代理仍被 S1 拦截，可能需要在代理上做浏览器指纹兼容',
+  verification_unavailable: '家庭代理未启用验证，请更新代理部署包',
+  home_proxy_required: 'S1 要求人机验证，请先配置并启用家庭代理',
   too_large: '内容过大',
   not_image: '该地址不是图片',
   too_many_redirects: '重定向次数过多',
@@ -27,6 +31,8 @@ export function errorMessage(error: unknown): string {
   if (error instanceof ParseError) return error.message
 
   if (error instanceof LoginError || error instanceof ApiError) {
+    // 验证相关的文案由客户端统一给出，优先于服务端的通用提示
+    if (error.code === 'upstream_verification_required') return CODE_MESSAGES[error.code]!
     // 上游类错误由服务端带回具体原因（如「S1 返回 503」），优先展示
     if (error.code.startsWith('upstream_') || error.code.startsWith('http_')) return error.message
     return CODE_MESSAGES[error.code] ?? error.message

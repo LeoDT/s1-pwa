@@ -135,6 +135,33 @@ sudo journalctl -u s1-pwa-proxy -f
 4. 通过家庭节点登录后，验证 Cloudflare 历史同步；超过 10 分钟身份缓存后再次验证，随后在第二台设备检查续读。
 5. 停止服务或关闭 Wi-Fi，刷新帖子应能回退；恢复家庭连接、回到前台后可重新检测成功。登录提交中断不能自动重发密码。
 6. 关闭家庭优先或清空地址，不应影响 Cookie、本地历史、缓存及已有登录。
+7. S1 要求验证时，设置 → S1 人机验证 → 开始验证能完成滑块；完成后返回应用自动重试。`verification_fingerprint_mismatch` 表示代理侧仍被拦截，需要按下一节处理。
+
+## 7. S1 人机验证
+
+S1 目前由阿里云 ESA 下发滑块验证。被拦截时上游仍返回 200，但带 `X-Tengine-Error: denied by http_security_level`，正文是 `aliyunCaptcha` 页面；它不是可解析的论坛 HTML。**Cloudflare 节点无法完成验证**，内容请求会返回 `upstream_verification_required`。
+
+家庭代理的处理流程：
+
+1. PWA 调用 `POST /api/verify/start`（带访问令牌），把当前浏览器 UA / 语言交给代理；代理生成 10 分钟有效的一次性 nonce。
+2. PWA 打开 `https://<家庭代理>/verify?v=<nonce>`。代理从 S1 取回验证页并原样返回；滑块脚本仍在你当前浏览器里运行。
+3. 滑块成功后，页面带着 `u_atoken` / `u_asig` 回到同一路径；页面还会通过 `__bc` 参数带上 `document.cookie`，代理把这几个参数、挑战阶段 cookie 以及阿里云 SDK 写在代理域名下的 `_c_*` / `_nb_*` 指纹 cookie 一起转发给 S1。
+4. 代理捕获 `acw_*` / `cdn_sec_*` clearance。token 成功后 S1 常返回 302，代理会像浏览器一样逐跳跟随并带上新 cookie（302 上可能仍带 `x-tengine-error`，不能只凭这个头判失败）；随后用同一套 cookie 自检两次：先用验证时的浏览器 UA 确认 clearance 可用，再用固定的手机 UA 确认内容请求不会被拦，然后保存到进程内存，PWA 轮询 `/api/verify/status` 得到成功并刷新页面。
+5. 之后的 `/api/proxy`、`/api/img`、`/api/file` 自动合并 clearance，并使用选定的内容 UA（默认手机 UA）；上游再次验证时自动作废并重新提示。
+
+**内容 UA 必须与验证 UA 分开**：S1 依据 `User-Agent` 决定是否输出手机模板，`mobile=2` 参数压不过桌面 UA（会被 302 回 `mobile=no`，拿到桌面 HTML，解析器随即报 `structure_changed`）。而滑块只能在弹窗浏览器里完成，多数情况下那是桌面浏览器。所以验证握手用弹窗浏览器的 UA / 语言 / client hints，内容请求则固定手机 UA；只有自检发现手机 UA 被 WAF 拒绝时才退回验证 UA（日志 `waf_profile_selected` 的 `selected: "browser"`），并在同一进程内不再重复试探手机 UA。
+
+2026-11-29 真机确认：桌面 Firefox 完成滑块后，自检日志为 `browser/ok` + `mobile/ok`，`waf_profile_selected` 是 `selected: "mobile"`，内容请求用手机 UA 拿到手机版页面。**clearance 不绑定验证时的 UA**，所以桌面浏览器验证也能正常浏览。
+
+约束：
+
+- **验证时手机和家庭代理应使用同一个公网 IP**。最稳妥是在家庭网络内完成；远程访问时先连回家。阿里云可能把 clearance 与出口 IP 绑定。先在 Pi 上运行 `curl -s4 https://api.ipify.org`，再在手机浏览器打开同一地址；两个 IP 不一致时，先让 Pi 和手机走同一出口（例如关闭 Pi 上只对 S1 生效的代理/VPN），再重试验证。
+- clearance 只存在进程内存，不落盘、不写日志；代理重启或 clearance 过期后需要重新验证。它只证明“这个出口 IP 完成了验证”，不是 S1 登录凭证。优先只保存 `acw_*` / `cdn_sec_*`；若阿里云更换 cookie 名称，会回退保存本次验证产生的 cookie，并在 `waf_verified` 日志里标记 `fallback`。
+- `acw_*` / `cdn_sec_*` 以及验证页的 `_c_*` / `_nb_*` 不会回传给客户端 Cookie jar；客户端 jar 仍只保存 S1 登录 cookie。
+- `__bc` 来自验证页的 `document.cookie`，代理会把它转发给 S1。**不要在家庭代理域名下放其他应用 cookie（尤其是认证 cookie）**；这个域名应只用于验证页。
+- 这里只能复用 UA / `Accept-Language` / cookie 等 HTTP 层信息，**不能转发 TLS/JA3 或 HTTP/2 指纹**。如果自检返回 `verification_fingerprint_mismatch`，说明 S1 还绑定了浏览器指纹；下一步才需要考虑 TLS 指纹模仿或在代理侧跑真实浏览器。
+- `/verify` 不需要访问令牌，但只认 `/api/verify/start` 生成的一次性 nonce；验证页响应 `Cache-Control: no-store`。
+- 日志只记录 `waf_challenge`、`waf_verify_submit`、`waf_verified`、`waf_profile_probe`、`waf_profile_selected`、`waf_verify_probe_failed` 和 cookie 名称；`waf_verify_submit` 会记录响应状态、是否仍是验证页、token/sig 的长度以及浏览器 UA，不记录 token/sig 值或 cookie 值。`waf_profile_selected` 的 `selected` 是最终内容 UA（`mobile` / `browser`），`mobileUaRejected` 表示手机 UA 是否已被 WAF 拒绝。
 
 ## 安全边界
 
@@ -144,3 +171,4 @@ sudo journalctl -u s1-pwa-proxy -f
 - 家庭端仅访问 `stage1st.com` 及其子域，HTTP/HTTPS 的 80/443 端口；外站目标会失败。使用 Node 原生 fetch，每个上游重定向目标均重新校验域名白名单。按仅家庭网络部署的约定，不额外校验 DNS 解析结果；本服务不适合作为公网通用代理。
 - 请求体最多 16KB；上游请求含响应读取最多 15 秒，原生解压后响应体最多 50MB；core 另外限制图片 12MB、附件 50MB。
 - Node 入口日志不记录请求头、Cookie 或 body；共享 core 的上游错误诊断仍遵循原有日志策略。不要在 Caddy 开启记录凭证的自定义日志字段，也不要把真实令牌加入仓库。
+- 家庭代理会在内存保存 WAF clearance（`acw_*` / `cdn_sec_*`，以及验证页 `_c_*` / `_nb_*` 指纹 cookie）；它不是账号凭证，但能代表当前出口 IP 通过验证。不要把家庭代理暴露到公网，也不要把 clearance 日志打开。

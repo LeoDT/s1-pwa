@@ -1,4 +1,5 @@
 import { HOME_PROXY_PROTOCOL, HOME_PROXY_SERVICE } from '@shared/homeProxy'
+import { ApiError } from './api'
 import { getAppToken, subscribeAppToken } from './appToken'
 
 export interface HomeProxySettings {
@@ -178,6 +179,37 @@ export async function routedContentFetch(
     }
   }
   return response
+}
+
+/** 家庭代理专用 API（验证等）。始终带访问令牌，不参与 Cloudflare 回退。 */
+export async function fetchHomeProxy(
+  path: string,
+  init: RequestInit = {},
+  timeoutMs = 10_000,
+): Promise<Response> {
+  if (!settings.address || settings.cloudflareOnly) {
+    throw new ApiError('home_proxy_required', '请先配置并启用家庭代理', 503)
+  }
+  const token = await getAppToken()
+  const headers = new Headers(init.headers)
+  if (token) headers.set('x-app-token', token)
+
+  return withDeadline(new AbortController(), timeoutMs, async (signal) => {
+    const response = await fetch(`${settings.address}${path}`, {
+      ...init,
+      headers,
+      credentials: 'omit',
+      redirect: 'error',
+      cache: 'no-store',
+      signal,
+    })
+    const body = response.body ? await response.arrayBuffer() : null
+    return new Response(body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers: response.headers,
+    })
+  })
 }
 
 export function startContentProxyLifecycle(): () => void {

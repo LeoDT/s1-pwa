@@ -195,7 +195,7 @@ export function ForumPane({ fid, activeTid, visible = true }: ForumPaneProps) {
         ) : null}
 
         {forum.isError ? (
-          <ErrorState message={errorMessage(forum.error)} onRetry={() => void forum.refetch()} />
+          <ErrorState message={errorMessage(forum.error)} error={forum.error} onRetry={() => void forum.refetch()} />
         ) : null}
 
         {forum.data && threads.length === 0 ? (

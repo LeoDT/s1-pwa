@@ -3,7 +3,9 @@
  * cookie 只在内存/请求期间过境，不落盘、不写日志（docs/architecture.md §2.1）。
  */
 import type { CoreDeps } from './env'
-import { base64UrlEncode, HTML_ACCEPT, MOBILE_UA } from './upstream'
+import { mergeCookieHeaders } from './cookies'
+import { ACCEPT_LANGUAGE, base64UrlEncode, HTML_ACCEPT, MOBILE_UA } from './upstream'
+import { isWafChallenge, WAF_VERIFICATION_REQUIRED } from './waf'
 
 const PROBE_URL = 'https://stage1st.com/2b/forum.php?mobile=2'
 const PROBE_TIMEOUT_MS = 10_000
@@ -46,7 +48,7 @@ export async function requireIdentity(request: Request, deps: CoreDeps): Promise
   if (!cookie) throw authRequired()
 
   const cacheKey = await sha256Hex(cookie)
-  const uid = await resolveUid(cacheKey, cookie)
+  const uid = await resolveUid(cacheKey, cookie, deps)
   if (uid === 0) throw authRequired()
 
   return { uid, userKey: await deriveUserKey(uid, secret) }
@@ -75,7 +77,7 @@ function authRequired(): IdentityError {
   return new IdentityError(401, 'auth_required', '登录已过期，请重新登录')
 }
 
-async function resolveUid(cacheKey: string, cookie: string): Promise<number> {
+async function resolveUid(cacheKey: string, cookie: string, deps: CoreDeps): Promise<number> {
   const now = Date.now()
   const cached = probeCache.get(cacheKey)
   if (cached && cached.expiresAt > now) {
@@ -86,7 +88,7 @@ async function resolveUid(cacheKey: string, cookie: string): Promise<number> {
   }
   probeCache.delete(cacheKey)
 
-  const uid = await probeUid(cookie)
+  const uid = await probeUid(cookie, deps)
   probeCache.set(cacheKey, { uid, expiresAt: now + CACHE_TTL_MS })
   while (probeCache.size > CACHE_LIMIT) {
     const oldest = probeCache.keys().next()
@@ -96,16 +98,28 @@ async function resolveUid(cacheKey: string, cookie: string): Promise<number> {
   return uid
 }
 
-async function probeUid(cookie: string): Promise<number> {
+async function probeUid(cookie: string, deps: CoreDeps): Promise<number> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS)
+  const profile = deps.waf?.profile()
 
   try {
-    const response = await fetch(PROBE_URL, {
-      headers: { cookie, 'user-agent': MOBILE_UA, accept: HTML_ACCEPT },
+    const response = await (deps.fetch ?? fetch)(PROBE_URL, {
+      headers: {
+        cookie: mergeCookieHeaders(cookie, deps.waf?.cookieHeader()) ?? cookie,
+        'user-agent': profile?.userAgent ?? MOBILE_UA,
+        'accept-language': profile?.acceptLanguage ?? ACCEPT_LANGUAGE,
+        accept: HTML_ACCEPT,
+      },
       redirect: 'follow',
       signal: controller.signal,
     })
+    if (isWafChallenge(response)) {
+      await response.body?.cancel().catch(() => undefined)
+      deps.waf?.invalidate()
+      throw new IdentityError(502, WAF_VERIFICATION_REQUIRED, 'S1 要求人机验证')
+    }
+    deps.waf?.capture(response.headers)
     if (!response.ok) {
       await response.body?.cancel().catch(() => undefined)
       throw new IdentityError(502, 'upstream_error', 'S1 登录态检查失败')

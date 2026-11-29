@@ -213,6 +213,7 @@ export function HistoryPane({ activeTid, visible = true }: HistoryPaneProps) {
         ) : session.isError ? (
           <ErrorState
             message={errorMessage(session.error)}
+            error={session.error}
             onRetry={() => void session.refetch()}
           />
         ) : (
@@ -228,6 +229,7 @@ export function HistoryPane({ activeTid, visible = true }: HistoryPaneProps) {
             {history.isError ? (
               <ErrorState
                 message={errorMessage(history.error)}
+                error={history.error}
                 onRetry={() => void history.refetch()}
                 action={isAuthError(history.error) ? loginButton : undefined}
               />

@@ -42,6 +42,8 @@
 
 `server/node/` 复用 core 的三个内容 handler，仅增加 Node HTTP 适配、必选访问令牌、严格 CORS 和原生 fetch 限制，不提供数据库或静态 UI。家庭 health 需鉴权，返回专用服务标识及协议版本，区别于 Cloudflare health。部署与验收见 [家庭代理部署](./home-proxy.md)。
 
+S1 目前会由阿里云 ESA 下发滑块验证（`X-Tengine-Error: denied by http_security_level`）。Cloudflare 节点无法完成验证，家庭代理额外提供 `/api/verify/start`、`/api/verify/status` 和顶层 `/verify` 页面：验证页由家庭代理反向代理，用户在浏览器里完成滑块，代理捕获 clearance 并保存在进程内存，后续 S1 请求自动复用。详见 [家庭代理部署](./home-proxy.md#7-s1-人机验证)。
+
 ## 2. 凭证模型
 
 | 凭证 | 存放位置 | 生命周期 | 服务端可见性 |
@@ -50,8 +52,11 @@
 | 访问令牌 `ACCESS_TOKEN` | 浏览器 IDB `kv`（用户手填） | 部署级 | worker 持有明文（`wrangler secret`） |
 | 历史密钥 `HISTORY_SECRET` | 仅 worker | 部署级 | 用于派生 userKey，客户端不可见 |
 | userKey | D1 `progress.user_key` | 永久 | `HMAC-SHA256(uid, HISTORY_SECRET)`，不可逆推 uid |
+| S1 WAF clearance（`acw_*` / `cdn_sec_*`） | 家庭代理进程内存 | 由阿里云响应头决定；重启或失效后重验 | 仅家庭代理；不落盘、不写日志，也不回传给客户端 jar |
 
 **硬性规则**：`X-S1-Cookie` 只允许转发给 `stage1st.com` 与其子域；任何第三方图床/外链请求一律剥离 cookie。此规则实现在 core 的单一函数 `upstreamRequest()` 内，不依赖调用方自觉。
+
+WAF clearance 不是 S1 账号凭证：它只证明“当前出口 IP 完成了人机验证”。家庭代理在验证成功后把它保存在内存，并在每次请求时合并到 `Cookie` 末尾（服务端同名优先）。验证握手时使用的浏览器 UA / 语言与内容请求的 UA 是分开的：S1 按 UA 决定是否返回手机模板，内容请求固定手机 UA（见 §4.1）。
 
 ### 2.1 身份解析（历史分区）
 
@@ -61,6 +66,7 @@
 1. 客户端每个 /api/history* 请求带 X-S1-Cookie（与代理共用同一个 jar）
 2. worker: ck = sha256(cookie) → 查 isolate 内存 LRU（ck → {uid, exp}，TTL 10min，容量 100）
 3. 未命中 → 探针 GET https://stage1st.com/2b/forum.php?mobile=2（6.9KB）
+     命中 WAF 验证页 → 502 { code: 'upstream_verification_required' }
      正则 /discuz_uid = '(\d+)'/
      uid == 0 → 401 { code: 'auth_required' }   （前端提示重新登录）
 4. userKey = base64url(HMAC-SHA256(uid, HISTORY_SECRET))
@@ -90,6 +96,7 @@ GET /api/config ──► { authRequired: true, version }
 ```
 1. GET /api/proxy?u=…/member.php?mod=logging&action=login&mobile=2
    → HTML（含 formhash、questionid 选项、是否有验证码字段）；若上游 3xx 则按 §4.3 转 JSON
+   若命中 WAF 滑块验证 → 502 upstream_verification_required，客户端先走家庭代理验证流程再重取表单
 2. 客户端解析 formhash（+ 若出现 seccode 则提示「请先在网页端登录一次」）
 3. POST /api/proxy?u=…member.php?mod=logging&action=login&loginsubmit=yes&loginhash=…&mobile=2
    body: form-encoded  username / password / questionid / answer / cookietime=2592000
@@ -132,6 +139,7 @@ ProxyImage 按图片域名分通道：
 ```
 
 - 仅 stage1st.com 及其真实子域名图片进入代理/blob/cache 通道；域名按 hostname 精确或 `.stage1st.com` 后缀判断，拒绝 `stage1st.com.evil` 等伪装域名。外站图直接用原始 URL，由原生 `<img>` 的 `onLoad/onError` 管理状态，绝不代理回退、fetch 或记入应用图片文件缓存。
+- `/api/img`、`/api/file` 与页面请求一样会识别 WAF 验证页；命中时返回 `upstream_verification_required`，由页面请求的验证入口统一处理，不会把验证 HTML 当作图片。
 - 正文 HTML 里的图片只带 `data-src`（不带 `src`），否则浏览器会在 DOMPurify/HTML 解析阶段直接请求原图，既绕过代理也会撞防盗链。
 - 省流量模式：正文图只渲染占位框，点击才加载；行内图照常加载。域名切换时按新 src 重置状态，避免旧请求结果显示为新图。
 - `ThreadPane` 在渲染帖子和 hash 楼层定位前批量读取当前页图片尺寸，提前预留空间。`ProxyImage` 在原生 `onLoad` 中补录 `naturalWidth`/`naturalHeight`，不额外下载图片；首次未知尺寸或存储失败时允许布局位移。本站、外站图片都只额外保存尺寸元数据，不改变原有文件加载通道；尺寸缓存的存储和淘汰规则见 data-model.md §5.3。
@@ -160,7 +168,7 @@ ProxyImage 按图片域名分通道：
 | `X-S1-Cookie` | 历史接口必需；代理接口已登录时必带 | 形如 `a=b; c=d`，仅转发给白名单上游 |
 | `X-Reading-Schema` | 所有 `/api/history*` 必需 | 固定为 `2`；旧版/缺失返回 409，响应 JSON 带 `schemaVersion: 2` |
 
-客户端 UA、`Accept-Encoding`、`Accept-Language` 一律覆盖为固定值：
+客户端 UA、`Accept-Encoding`、`Accept-Language` 默认覆盖为固定值；家庭代理完成人机验证后，内容请求仍用固定的手机 UA，只有自检发现手机 UA 被 WAF 拒绝时才改用验证时的浏览器 UA。滑块必须在浏览器里完成，因此验证握手的 UA / 语言 / client hints 来自弹窗浏览器，不能和内容 UA 混用：
 
 ```
 User-Agent: Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1
@@ -211,6 +219,9 @@ Cloudflare 同源部署不需要 CORS；`X-Upstream-Url` 等自定义头在同�
 | `upstream_timeout` | 504 | S1 响应超时，重试 |
 | `upstream_error` | 502 | 上游异常，重试 |
 | `upstream_blocked` | 502 | 可能被限流/验证，稍后再试 |
+| `upstream_verification_required` | 502 | S1 要求人机验证；家庭代理显示「去验证」 |
+| `verification_fingerprint_mismatch` | 502 | 验证已提交但代理仍被拦截，可能绑定了浏览器指纹 |
+| `verification_unavailable` | 503 | 家庭代理未启用验证，需要更新部署包 |
 | `too_large` / `not_image` | 413 / 415 | 图片过大/不是图片 |
 | `auth_required` | 401 | 登录已过期 |
 
@@ -268,3 +279,4 @@ server/cf/index.ts export default { fetch(req, env) }：注入 D1ProgressStore�
 - worker 结构化日志：`{path, method, status, upstream, error, ms}`，不含请求头与 cookie，路径不含查询串。
 - 上游 5xx 额外输出一条 `upstream_5xx`：`{status, method, upstream(路径+查询串), contentLength, tainted, detail(错误页正文前 160 字)}`，用于定位 Discuz `_xss_check` 之类的拒绝；响应体同时转成可读 JSON 错误。
 - 客户端错误：解析失败/被限流/登录过期，统一 toast + 可重试；控制台不打凭证。
+- 家庭代理验证日志只记事件与 cookie **名称**：`waf_challenge`、`waf_verify_submit`、`waf_verified`、`waf_profile_probe`、`waf_profile_selected`、`waf_verify_probe_failed`；`waf_verify_submit` 另记初始状态/Location、最终状态、是否仍是验证页、token/sig 长度、浏览器 UA 与 `__bc` 捕获到的 cookie 名称。不记 cookie 值、验证 token/sig 值或页面正文。

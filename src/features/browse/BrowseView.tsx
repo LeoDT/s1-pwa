@@ -45,7 +45,7 @@ export function BrowseView({ fid, tid, page = 1, fromHistory = false }: BrowseVi
   } else if (nextSource?.kind === 'forum') {
     sidebar = <ForumPane key={nextSource.fid} fid={nextSource.fid} activeTid={tid} visible={visible} />
   } else if (query.isError) {
-    sidebar = <ErrorState message={errorMessage(query.error)} onRetry={() => void query.refetch()} />
+    sidebar = <ErrorState message={errorMessage(query.error)} error={query.error} onRetry={() => void query.refetch()} />
   } else if (query.isPending) {
     sidebar = showPending ? <ListSkeleton /> : null
   } else {

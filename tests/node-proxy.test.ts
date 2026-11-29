@@ -68,6 +68,20 @@ describe('家庭服务配置与CORS', () => {
     expect((await handleHomeProxy(request('/api/img', { method: 'POST', headers: authed }), config, {})).status).toBe(405)
   })
 
+  it('内容响应保留各自的缓存头，通用安全头不覆盖图片缓存', async () => {
+    const fetch = vi.fn(async () => new Response(new Uint8Array([1, 2, 3]), {
+      headers: { 'content-type': 'image/png' },
+    }))
+    const response = await handleHomeProxy(
+      request('/api/img?u=https%3A%2F%2Fstage1st.com%2F2b%2Fa.png', { headers: authed }),
+      config,
+      { fetch },
+    )
+    expect(response.status).toBe(200)
+    expect(response.headers.get('cache-control')).toBe('private, max-age=31536000, immutable')
+    expect(response.headers.get('x-content-type-options')).toBe('nosniff')
+  })
+
   it('复用core代理，暴露Cookie并保持上游重定向为JSON而非HTTP跳转', async () => {
     const fetch = vi.fn(async () => new Response(null, { status: 302, headers: {
       location: '/2b/forum.php', 'set-cookie': 'sid=new-cookie; Path=/',

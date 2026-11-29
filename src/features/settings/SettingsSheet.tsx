@@ -1,8 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { LogIn, LogOut, ShieldCheck, Trash2 } from 'lucide-react'
 import { LoginForm } from '@/features/auth/LoginForm'
 import { HomeProxySection } from './HomeProxySection'
+import { VerificationButton } from '@/components/VerificationButton'
+import { getHomeProxySettings, subscribeHomeProxySettings } from '@/lib/contentProxy'
+import { getVerificationState } from '@/lib/verification'
 import { useSession } from '@/features/auth/useSession'
 import { BoardsPanel } from '@/features/boards/BoardsPanel'
 import { getAppToken, setAppToken } from '@/lib/api'
@@ -57,11 +60,51 @@ export function SettingsSheet({ open, onClose }: { open: boolean; onClose: () =>
           <ReadingSection />
           <AccessTokenSection />
           <HomeProxySection />
+          <VerificationSection />
           <StorageSection active={open} />
           <AboutSection />
         </div>
       </div>
     </dialog>
+  )
+}
+
+function VerificationSection() {
+  const queryClient = useQueryClient()
+  const settings = useSyncExternalStore(subscribeHomeProxySettings, getHomeProxySettings)
+  const enabled = Boolean(settings.address) && !settings.cloudflareOnly
+  const status = useQuery({
+    queryKey: ['verification-status', settings.address],
+    queryFn: getVerificationState,
+    enabled,
+    retry: false,
+    staleTime: 10_000,
+  })
+
+  return (
+    <section className="space-y-2">
+      <h3 className="text-ui font-medium text-muted">S1 人机验证</h3>
+      <p className="text-meta leading-relaxed text-muted">
+        S1 可能要求滑动验证。验证需通过家庭代理完成，结果只保存在家庭服务器内存中，重启后需重新验证。
+      </p>
+      <p className="text-meta text-muted">
+        {!enabled
+          ? '需要先配置并启用家庭代理'
+          : status.isPending
+            ? '正在检查验证状态…'
+            : status.isError
+              ? '无法读取验证状态'
+              : status.data?.verified
+                ? '家庭代理已完成验证'
+                : '当前未验证'}
+      </p>
+      {enabled ? (
+        <VerificationButton
+          label={status.data?.verified ? '重新验证' : '开始验证'}
+          onVerified={() => void queryClient.invalidateQueries()}
+        />
+      ) : null}
+    </section>
   )
 }
 

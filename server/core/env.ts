@@ -1,4 +1,5 @@
 import type { ProgressStore } from './store'
+import type { WafBridge } from './waf'
 
 /**
  * core 层只认这一组字段，Cloudflare / Node 适配层负责填充。
@@ -13,6 +14,8 @@ export interface CoreEnv {
 
 export interface ProxyDeps {
   fetch?: typeof fetch
+  /** 家庭代理由 Node 适配层注入；Cloudflare 侧没有这个能力 */
+  waf?: WafBridge
 }
 
 export interface CoreDeps extends ProxyDeps {

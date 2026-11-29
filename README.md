@@ -20,6 +20,8 @@ Stage1st（Discuz X3.5）只读阅读器 PWA：用 S1 账号登录、按板块�
 | M5 PWA 打磨 | ✅ manifest / Service Worker / 离线壳 / 无障碍 / 表情缓存不过期 |
 | M6 部署 | ✅ 已部署到 Cloudflare Workers + D1；`ACCESS_TOKEN` / `HISTORY_SECRET` 均生效（真机安装/双设备可继续验收） |
 
+S1 目前会对部分请求下发阿里云 ESA 滑块验证。Cloudflare 节点无法完成验证；配置家庭代理后，可在设置 → S1 人机验证里完成一次滑块，家庭代理会把 clearance 保存在内存并复用。详见 [家庭代理部署](./docs/home-proxy.md#7-s1-人机验证)。
+
 ## 环境要求
 
 - 本地开发和完整测试使用较新的 Node.js（当前用 26 验证，包含 `node:sqlite` 测试）；独立家庭代理部署包只需 Node.js ≥20.19
