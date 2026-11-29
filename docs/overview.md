@@ -105,6 +105,7 @@
 | [data-model.md](./data-model.md) | D1 表结构、API 契约、客户端存储、缓存与写队列 |
 | [parser.md](./parser.md) | Discuz 手机版 DOM 选择器规范、DTO、降级与容错、测试 |
 | [roadmap.md](./roadmap.md) | 里程碑、验收标准、风险 |
+| [userscript-migration.md](./userscript-migration.md) | 油猴脚本迁移预案（未执行）：决策、复用评估、成本与风险 |
 
 ## 7. 术语
 
