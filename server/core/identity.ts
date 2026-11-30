@@ -1,6 +1,7 @@
 /**
- * 身份解析：cookie → 上游探针 → uid → userKey。
- * cookie 只在内存/请求期间过境，不落盘、不写日志（docs/architecture.md §2.1）。
+ * 身份解析：uid → userKey。uid 优先由客户端声明（`x-s1-uid`），
+ * 过渡期对只带 cookie 的旧客户端回退到上游探针（docs/architecture.md §2.1）。
+ * cookie 只在内存/请求期间过境，不落盘、不写日志。
  */
 import type { CoreDeps } from './env'
 import { mergeCookieHeaders } from './cookies'
@@ -44,14 +45,25 @@ export async function requireIdentity(request: Request, deps: CoreDeps): Promise
     throw new IdentityError(500, 'internal_error', '服务端未配置 HISTORY_SECRET')
   }
 
-  const cookie = request.headers.get('x-s1-cookie')
-  if (!cookie) throw authRequired()
-
-  const cacheKey = await sha256Hex(cookie)
-  const uid = await resolveUid(cacheKey, cookie, deps)
+  const uid = claimedUid(request) ?? (await probeCookieUid(request, deps))
   if (uid === 0) throw authRequired()
 
   return { uid, userKey: await deriveUserKey(uid, secret) }
+}
+
+/** 客户端声明的 uid 来自页面 `discuz_uid`；单用户部署下与访问令牌同级信任。 */
+function claimedUid(request: Request): number | null {
+  const raw = request.headers.get('x-s1-uid')?.trim()
+  if (!raw || !/^\d+$/.test(raw)) return null
+  const uid = Number(raw)
+  return Number.isSafeInteger(uid) && uid > 0 ? uid : null
+}
+
+/** 过渡兼容：旧 PWA 只带 cookie，由 worker 探针解析 uid；新客户端不再触发上游请求。 */
+async function probeCookieUid(request: Request, deps: CoreDeps): Promise<number> {
+  const cookie = request.headers.get('x-s1-cookie')
+  if (!cookie) throw authRequired()
+  return resolveUid(await sha256Hex(cookie), cookie, deps)
 }
 
 /** HMAC-SHA256(uid, secret) → base64url；uid 不可从结果反推 */

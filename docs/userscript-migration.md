@@ -1,7 +1,8 @@
 # 油猴脚本迁移预案（未执行）
 
 > 状态：**预案 / 决策记录，尚未实施**。当前生产仍是 PWA + Worker + D1。
-> 记录日期：2026-11-29。若将来决定迁移，按本文的决策和顺序执行；在此之前不要按本文改动代码。
+> 例外：**U06 已提前落地**（历史接口已接受 `X-S1-Uid`，旧客户端的 cookie 探针作为过渡保留）。
+> 记录日期：2026-11-29。若将来决定迁移，按本文的决策和顺序执行；在此之前不要按本文改动其余代码。
 
 ## 1. 背景
 
@@ -32,7 +33,7 @@
 | U03 | 用 Shadow DOM 承载 React 应用 | 隔离 Tailwind 与 S1 页面样式；portal、`getElementById` 做少量适配 |
 | U04 | 路由从 browser history 改为 **memory history**，最后路由存 `sessionStorage` | 不污染 S1 URL；沿用现有「固定层级、不堆历史」的导航设计 |
 | U05 | **保留 Cloudflare Worker + D1 + `HISTORY_SECRET`**，只替换身份来源 | `userKey` 不变，老历史零迁移 |
-| U06 | 身份从「worker 拿 cookie 探针」改为客户端 `X-S1-Uid` 请求头 | uid 来自页面 `discuz_uid`；单用户部署下信任级别与现有令牌一致 |
+| U06 | 身份从「worker 拿 cookie 探针」改为客户端 `X-S1-Uid` 请求头 | ✅ 已实施；uid 来自页面 `discuz_uid`；单用户部署下信任级别与现有令牌一致 |
 | U07 | 同步令牌复用现有 `ACCESS_TOKEN`，存入 **GM 存储** | 清网站数据不会丢；每台设备填一次 |
 | U08 | 删除 `imageStore` 与 `imgMeta`，图片直接 `<img>` | 依赖 Safari HTTP 缓存；保留尺寸元数据与省流量模式 |
 | U09 | 删除 PWA/Service Worker/`vite-plugin-pwa` | 脚本本身是本地文件；入口页仍需联网，离线冷启动不作为目标 |
@@ -137,7 +138,7 @@ Worker **不再访问 S1**：没有代理、没有 cookie、没有探针、没�
 
 | 文件 | 改动 |
 |---|---|
-| `server/core/identity.ts` | 删除探针与 isolate LRU；校验 `x-s1-uid` 为正整数，计算 HMAC；S5 前保留 `x-s1-cookie` 探针作为旧 PWA 的过渡兼容，S5 后删除 |
+| `server/core/identity.ts` | ✅ `x-s1-uid` 优先（正整数校验 + HMAC），`x-s1-cookie` 探针仅作旧客户端回退；S5 删除探针与 isolate LRU |
 | `server/core/index.ts` | 只保留 `/api/health`、`/api/history*`；删除 proxy/img/file/config 路由 |
 | `server/core/http.ts` | 增加 CORS 与 `OPTIONS`；`checkAppToken` 原样复用 |
 | `server/core/{proxy,fetchUpstream,image,file}.ts` | S2 删除 |
@@ -158,7 +159,7 @@ CORS：
 
 | 文件 | 改动 |
 |---|---|
-| `src/lib/historyApi.ts` | `x-s1-cookie` → `x-s1-uid`（从 `Session` 取）；`x-app-token` 保留 |
+| `src/lib/historyApi.ts` | ✅ `x-s1-cookie` → `x-s1-uid`（从本地 `Session` 取，无会话直接本地 401）；`x-app-token` 保留 |
 | `src/lib/api.ts` | 支持绝对 URL（跨域 Worker）；`ApiError` 保留 |
 | `src/lib/appToken.ts` | 改存 GM 存储（`GM.getValue/setValue`），避免清站点数据丢失同步令牌 |
 | `src/lib/session.ts` | 删登录；`detectSession` = fetch `forum.php?mobile=2` + `parseUid`，约 30 行 |
@@ -287,7 +288,7 @@ CORS：
 - **S1**：新增 userscript 构建与宿主，现有 PWA 构建保持可用（同一份 `src`，两个入口）。
 - **S2**：替换传输层与会话；此时 PWA 入口仍可回退。
 - **S3**：图片/DB 精简。
-- **S4**：历史 API 支持 `x-s1-uid`，同时保留 cookie 探针兼容旧 PWA；双端验证跨设备历史。
+- **S4**：✅ 历史 API 已支持 `x-s1-uid` 并保留 cookie 探针兼容旧 PWA；✅ PWA 客户端已切换为发送 `x-s1-uid`。迁移时只需在油猴客户端发同一个头，并在 S5 删除探针。
 - **S5**：删除 PWA/Worker 代理与旧测试，更新 README/docs；最后移除兼容分支。
 - **S6**：iOS 真机验收；确认后再考虑下线 PWA。
 

@@ -132,7 +132,7 @@ sudo journalctl -u s1-pwa-proxy -f
 1. 未带令牌访问 `/api/health` 返回 401；带正确 `X-App-Token` 返回 `{"ok":true,"service":"s1-pwa-proxy","protocol":1}`。
 2. 桌面浏览器通过 PWA 设置检测成功，Network 中 `/api/proxy`、`/api/img`、`/api/file` 发往家庭域名；`/api/history*`、`/api/config` 仍发往 Cloudflare。
 3. 在已安装的 iOS PWA 重复验证。设备信任证书不等于授予本地网络权限；浏览器/系统可能额外请求授权，拒绝时应能使用 Cloudflare。
-4. 通过家庭节点登录后，验证 Cloudflare 历史同步；超过 10 分钟身份缓存后再次验证，随后在第二台设备检查续读。
+4. 通过家庭节点登录后，验证 Cloudflare 历史同步，随后在第二台设备检查续读。
 5. 停止服务或关闭 Wi-Fi，刷新帖子应能回退；恢复家庭连接、回到前台后可重新检测成功。登录提交中断不能自动重发密码。
 6. 关闭家庭优先或清空地址，不应影响 Cookie、本地历史、缓存及已有登录。
 7. S1 要求验证时，设置 → S1 人机验证 → 开始验证能完成滑块；完成后返回应用自动重试。`verification_fingerprint_mismatch` 表示代理侧仍被拦截，需要按下一节处理。

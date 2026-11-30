@@ -8,7 +8,7 @@
 │   ├── router       /f /t /history（设置与登录都是弹层，不占路由）              │
 │   ├── parser       DOMParser + 集中选择器 → DTO                                │
 │   ├── sanitizer    DOMPurify（帖子正文）                                       │
-│   ├── apiFetch()   注入 X-App-Token / X-S1-Cookie                             │
+│   ├── apiFetch()   注入 X-App-Token / X-S1-Cookie / X-S1-Uid               │
 │   ├── cookieJar    IndexedDB（S1 凭证唯一存放点）                              │
 │   ├── imageStore   fetch → blob + Cache API（S1 字节 LRU 500MB）               │
 │   ├── imageDimensions  页面图片尺寸 → IDB meta（7 天 / LRU 5000）               │
@@ -24,7 +24,7 @@
 │     ├── /api/proxy           HTML 透传（白名单 + UA 固定 + 3xx 不跟随）         │
 │     ├── /api/img             图片代理（跟随重定向、Content-Type 校验、缓存）     │
 │     ├── /api/file            附件代理（不限 image、不缓存）                      │
-│     └── /api/history*        进度读写（cookie→uid→userKey）                     │
+│     └── /api/history*        进度读写（uid→userKey）                           │
 │   server/cf/     Cloudflare 适配层（assets 绑定、D1ProgressStore）              │
 └───────────────┬───────────────────────────────────────────────┬──────────────┘
                 │ fetch（不带 CF 特有 API）                      │ D1
@@ -34,7 +34,7 @@
         └────────────────┘
 ```
 
-只有执行在浏览器里的代码知道 S1 HTML 长什么样。worker 对 HTML **只做字节转发**，唯一例外是 §2.1 身份探针里的一行 `discuz_uid` 正则（取一个数字，不解析正文）。
+只有执行在浏览器里的代码知道 S1 HTML 长什么样。worker 对 HTML **只做字节转发**，唯一例外是 §2.1 里过渡期的身份探针（一行 `discuz_uid` 正则，取一个数字，不解析正文）。
 
 ### 1.1 可选家庭内容代理
 
@@ -60,22 +60,18 @@ WAF clearance 不是 S1 账号凭证：它只证明“当前出口 IP 完成了�
 
 ### 2.1 身份解析（历史分区）
 
-"按用户 + 多设备自动同步"要求服务端能把凭证映射到用户，但凭证不落盘。做法：
+"按用户 + 多设备自动同步"要求服务端能把用户映射到分区键，但不保存任何凭证。做法：
 
 ```
-1. 客户端每个 /api/history* 请求带 X-S1-Cookie（与代理共用同一个 jar）
-2. worker: ck = sha256(cookie) → 查 isolate 内存 LRU（ck → {uid, exp}，TTL 10min，容量 100）
-3. 未命中 → 探针 GET https://stage1st.com/2b/forum.php?mobile=2（6.9KB）
-     命中 WAF 验证页 → 502 { code: 'upstream_verification_required' }
-     正则 /discuz_uid = '(\d+)'/
-     uid == 0 → 401 { code: 'auth_required' }   （前端提示重新登录）
-4. userKey = base64url(HMAC-SHA256(uid, HISTORY_SECRET))
-5. 换账号 = 换 cookie = 换 uid = 换分区；登出后历史不可读，重新登录即恢复
+1. 客户端每个 /api/history* 请求带 X-S1-Uid（本机会话里已有的 uid，来自页面 discuz_uid）
+2. worker: uid = 正整数校验通过的头；worker 不再访问上游
+3. userKey = base64url(HMAC-SHA256(uid, HISTORY_SECRET))
+4. 换账号 = 换 uid = 换分区；登出后历史不可读，重新登录即恢复
 ```
 
-- 探针是 worker **唯一**读取上游 HTML 字段的地方，只取一个数字，不解析正文、不做改写。
-- 内存缓存按 isolate 生效，冷启动最多一次探针；探针失败返回 502，客户端保留本地镜像与写队列稍后重试。
-- 未登录（uid=0）：浏览照常，历史接口 401，前端隐藏历史相关 UI。
+- uid 由客户端声明，worker 不再持有 cookie、不再探针、不再有身份缓存，因此历史接口与 S1 的 WAF/滑块完全解耦。单用户部署下，声明 uid 的信任级别与访问令牌相同（见 docs/userscript-migration.md U06）。
+- **过渡兼容**：只带 `X-S1-Cookie` 且未带 `X-S1-Uid` 的旧客户端仍走原来的探针（`forum.php?mobile=2` + isolate LRU，TTL 10min/容量 100）。新客户端不再触发这条路径，它会在旧版 PWA 全部升级后随用户脚本迁移一并删除。
+- 未登录：客户端没有会话就直接返回 `401 auth_required`，不发请求；浏览照常，前端隐藏历史相关 UI。
 
 ## 3. 请求流
 
@@ -165,7 +161,8 @@ ProxyImage 按图片域名分通道：
 | 头 | 必需 | 说明 |
 |---|---|---|
 | `X-App-Token` | 部署开启时 | 常数时间比较，失败 401 `token_invalid` |
-| `X-S1-Cookie` | 历史接口必需；代理接口已登录时必带 | 形如 `a=b; c=d`，仅转发给白名单上游 |
+| `X-S1-Cookie` | 代理接口已登录时必带 | 形如 `a=b; c=d`，仅转发给白名单上游；历史接口只在旧客户端回退时读取 |
+| `X-S1-Uid` | 所有 `/api/history*` 必需 | 正整数 uid；旧客户端缺省时回退到 `X-S1-Cookie` 探针 |
 | `X-Reading-Schema` | 所有 `/api/history*` 必需 | 固定为 `2`；旧版/缺失返回 409，响应 JSON 带 `schemaVersion: 2` |
 
 客户端 UA、`Accept-Encoding`、`Accept-Language` 默认覆盖为固定值；家庭代理完成人机验证后，内容请求仍用固定的手机 UA，只有自检发现手机 UA 被 WAF 拒绝时才改用验证时的浏览器 UA。滑块必须在浏览器里完成，因此验证握手的 UA / 语言 / client hints 来自弹窗浏览器，不能和内容 UA 混用：

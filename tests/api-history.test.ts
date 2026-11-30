@@ -32,9 +32,10 @@ class MemoryStore implements ProgressStore {
 }
 function boot() {
   const store = new MemoryStore()
-  const api = (path: string, init: RequestInit & { cookie?: string | null } = {}) => {
-    const { cookie = COOKIE, ...rest } = init, headers = new Headers(rest.headers)
+  const api = (path: string, init: RequestInit & { uid?: string | null; cookie?: string | null } = {}) => {
+    const { cookie = COOKIE, uid = null, ...rest } = init, headers = new Headers(rest.headers)
     if (cookie !== null) headers.set('x-s1-cookie', cookie)
+    if (uid !== null) headers.set('x-s1-uid', uid)
     if (!headers.has('x-reading-schema')) headers.set('x-reading-schema', '2')
     return handleApi(new Request(`http://local.test${path}`, { ...rest, headers }), { env: { HISTORY_SECRET: SECRET }, store })
   }
@@ -77,6 +78,31 @@ describe('history API', () => {
       { ...validBody, read: { ...validBody.read, at: 0 } }]) {
       expect((await api('/api/history/42', jsonInit(body))).status).toBe(400)
     }
+    expect(store.rows.size).toBe(0)
+  })
+  it('accepts a claimed uid without touching the upstream', async () => {
+    const { api, store } = boot()
+    expect((await api('/api/history/42', { ...jsonInit(validBody), cookie: null, uid: '9' })).status).toBe(200)
+    const list = await api('/api/history', { cookie: null, uid: '9' })
+    expect(await list.json()).toMatchObject({ items: [{ tid: 42 }] })
+    expect(fetch).not.toHaveBeenCalled()
+    expect(store.rows.size).toBe(1)
+  })
+  it('prefers the claimed uid over the cookie probe partition', async () => {
+    const { api } = boot()
+    const cookie = 'unique-precedence-cookie'
+    expect((await api('/api/history/42', { ...jsonInit(validBody), cookie, uid: '5' })).status).toBe(200)
+    expect(await (await api('/api/history', { cookie, uid: '5' })).json()).toMatchObject({ items: [{ tid: 42 }] })
+    expect(fetch).not.toHaveBeenCalled()
+    expect(await (await api('/api/history', { cookie })).json()).toMatchObject({ items: [] })
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+  it('rejects missing or malformed uid claims', async () => {
+    const { api, store } = boot()
+    for (const uid of ['0', '-1', 'abc', '1.5', '99999999999999999999', '']) {
+      expect((await api('/api/history', { cookie: null, uid })).status).toBe(401)
+    }
+    expect((await api('/api/history', { cookie: null })).status).toBe(401)
     expect(store.rows.size).toBe(0)
   })
   it('retains authentication and route behavior', async () => {

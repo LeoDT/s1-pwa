@@ -55,8 +55,8 @@
 
 | ID | 决策 | 备注 |
 |---|---|---|
-| D01 | 凭证存 **IndexedDB cookie jar**，API 请求经 `X-S1-Cookie` 头带出 | 不用浏览器 cookie jar；worker 不落盘 |
-| D02 | 历史分区键 = `HMAC-SHA256(uid, HISTORY_SECRET)`；uid 由 worker 用请求携带的 cookie 探得（内存缓存 10 分钟） | 多设备自动同步；D1 无明文身份、无凭证 |
+| D01 | 凭证存 **IndexedDB cookie jar**，代理请求经 `X-S1-Cookie` 头带出 | 不用浏览器 cookie jar；worker 不落盘 |
+| D02 | 历史分区键 = `HMAC-SHA256(uid, HISTORY_SECRET)`；uid 由客户端声明（`X-S1-Uid`） | 多设备自动同步；历史接口不访问上游，D1 无明文身份、无凭证 |
 | D03 | 只读边界 = 正文 + 引用 + 图片 + 附件链接 | |
 | D04 | 常用板块存本地 IDB，排序用「上移/下移」按钮 | 不引入拖拽库 |
 | D05 | 图片统一经 worker 代理，客户端 `fetch → blob` + Cache API 持久缓存 | 不用 Service Worker 注入头 |
@@ -115,5 +115,5 @@
 - **pid**：单个帖子的全局 ID，是楼层定位的唯一稳定标识。
 - **tid / fid**：主题 ID / 版块 ID。
 - **userKey**：`HMAC-SHA256(uid, HISTORY_SECRET)`，历史记录分区键；D1 中不含明文 uid。
-- **身份探针**：worker 用 cookie 向上游请求一次 `forum.php?mobile=2` 提取 `discuz_uid`，结果在 isolate 内存缓存 10 分钟。
+- **身份声明**：客户端把本机会话里的 uid 放在 `X-S1-Uid` 头里；worker 只校验正整数，不访问上游。旧客户端仍可通过 `X-S1-Cookie` 探针过渡。
 - **访问令牌**：部署级 `ACCESS_TOKEN`，防止他人白用你的代理，与身份无关。

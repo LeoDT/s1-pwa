@@ -1,3 +1,4 @@
+import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
@@ -7,7 +8,6 @@ vi.mock('@/lib/appToken', () => ({
   getAppToken: mocks.token,
   subscribeAppToken: (fn: () => void) => { mocks.tokenListeners.push(fn); return () => {} },
 }))
-vi.mock('@/lib/cookieJar', () => ({ cookieHeader: async () => 'sid=test' }))
 
 let api: typeof import('@/lib/contentProxy')
 let fetchMock: ReturnType<typeof vi.fn>
@@ -206,7 +206,9 @@ describe('家庭代理选路', () => {
     fetchMock.mockResolvedValueOnce(health()).mockResolvedValueOnce(Response.json({ schemaVersion: 2, items: [] })).mockResolvedValueOnce(Response.json({ version: 'test' }))
     await api.captureContentRoute()
     const { fetchHistory } = await import('@/lib/historyApi')
+    const { idbSet } = await import('@/lib/db')
     const { apiFetch } = await import('@/lib/api')
+    await idbSet('kv', 'session', { uid: 1 })
     await fetchHistory()
     await apiFetch('/api/config')
     expect(fetchMock.mock.calls[1]![0]).toBe('/api/history?limit=50&offset=0')

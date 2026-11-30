@@ -3,18 +3,18 @@
 ## 1. 身份与分区
 
 ```
-cookie (X-S1-Cookie) ──探针──► uid ──HMAC-SHA256(HISTORY_SECRET)──► userKey
+uid (X-S1-Uid) ────────────────────────► userKey
 ```
 
 | 概念 | 说明 |
 |---|---|
-| `uid` | S1 用户 ID，从任意上游页面的 `discuz_uid = '(\d+)'` 提取 |
+| `uid` | S1 用户 ID；客户端从页面 `discuz_uid = '(\d+)'` 取到后声明，worker 校验为正整数 |
 | `userKey` | `base64url(HMAC-SHA256(utf8(uid), HISTORY_SECRET))`，D1 中唯一身份标识 |
-| 未知身份 | 请求未带 cookie 或 `uid=0` → 历史接口返回 `401 auth_required` |
+| 未知身份 | 请求未带合法 `X-S1-Uid`（且无旧客户端回退）→ 历史接口返回 `401 auth_required` |
 
 - 多设备：同一 S1 账号 ⇒ 同一 uid ⇒ 同一 userKey ⇒ 同一分区（自动同步）。
-- 换账号：cookie 变 ⇒ uid 变 ⇒ 分区自动隔离。
-- 探针结果在 isolate 内存 LRU 缓存（key = `sha256(cookie)`，TTL 10 分钟，容量 100）。
+- 换账号：uid 变 ⇒ 分区自动隔离。
+- **过渡兼容**：未带 `X-S1-Uid` 的旧客户端仍由 worker 用 `X-S1-Cookie` 探针解析 uid，结果在 isolate 内存 LRU 缓存（key = `sha256(cookie)`，TTL 10 分钟，容量 100）。新客户端不触发探针，历史接口与 S1 的 WAF 解耦。
 
 ## 2. D1 表结构（reading schema 2）
 
@@ -113,7 +113,7 @@ export interface ProgressRow {
 
 附件下载：host 同上（实际只会是上游），不限 `Content-Type`，≤ 50MB，`Cache-Control: no-store`，透出 `Content-Disposition`。客户端取回 blob 后触发浏览器下载，避免直连上游掉登录态。
 
-### 4.6 历史接口（均需 `X-S1-Cookie` 与 `X-Reading-Schema: 2`）
+### 4.6 历史接口（均需 `X-S1-Uid` 与 `X-Reading-Schema: 2`）
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -124,6 +124,8 @@ export interface ProgressRow {
 | DELETE | `/api/history` | 清空当前用户 |
 
 所有历史端点要求 `X-Reading-Schema: 2`；旧客户端缺少/发送不匹配版本时返回 `409 reading_schema_mismatch`。成功 JSON 响应带 `schemaVersion: 2`，不提供旧格式兼容。
+
+`X-S1-Uid` 是客户端从页面 `discuz_uid` 取到的正整数；缺失或非法时，仅当同时带了 `X-S1-Cookie` 才回退到上游探针（旧客户端过渡），否则返回 `401 auth_required`。
 
 `PUT /api/history/:tid` 请求体（事件组可独立合并）：
 
@@ -175,7 +177,7 @@ export interface ProgressRow {
 | 400 | `bad_request` / `blocked_address` | 内部错误提示 |
 | 401 | `token_required` / `token_invalid` | 打开访问令牌设置 |
 | 409 | `reading_schema_mismatch` | 更新到 schema 2 客户端 |
-| 401 | `auth_required` | 「登录已过期」提示 → 设置 → 账号内就地登录 |
+| 401 | `auth_required` | 「登录已过期」提示 → 设置 → 账号内就地登录（客户端无本地会话时不上传） |
 | 403 | `forbidden_host` | 内部错误提示 |
 | 413/415 | `too_large` / `not_image` | 图片/附件提示 |
 | 502 | `upstream_error` / `upstream_blocked` | toast + 重试 |

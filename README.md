@@ -15,7 +15,7 @@ Stage1st（Discuz X3.5）只读阅读器 PWA：用 S1 账号登录、按板块�
 | M1 代理与登录 | ✅ `/api/proxy`（白名单 / 3xx→JSON / Set-Cookie 暴露）、IndexedDB 凭证罐、登录页解析与提交、登录态检测、访问令牌引导、设置面板 |
 | M2 浏览 | ✅ 板块列表（无限滚动/徽章）、帖子页（楼层/引用跳转/图片/附件/分页）、小屏单栏 + 大屏双栏 |
 | M2.5 App 式浏览 | ✅ 无后退/刷新按钮、顶栏滚动收起、列表下拉刷新、详情小屏上拉翻页/刷新、滑动返回回列表、板块条贴列表底部、宽屏键盘浏览（`w/s/d/a/r/z/x/q`） |
-| M3 阅读进度 | ✅ D1、身份探针、楼层定位、历史列表、离线补写 |
+| M3 阅读进度 | ✅ D1、uid 身份分区（旧客户端 cookie 探针过渡）、楼层定位、历史列表、离线补写 |
 | M4 图片与附件 | ✅ `/api/img`、`/api/file`、灯箱、省流量模式、缓存统计/清理 |
 | M5 PWA 打磨 | ✅ manifest / Service Worker / 离线壳 / 无障碍 / 表情缓存不过期 |
 | M6 部署 | ✅ 已部署到 Cloudflare Workers + D1；`ACCESS_TOKEN` / `HISTORY_SECRET` 均生效（真机安装/双设备可继续验收） |
@@ -150,7 +150,7 @@ UI 与阅读历史仍部署在 Cloudflare，可在家额外运行独立 Node 内
 
 ## 安全边界
 
-- S1 凭证只存在浏览器 IndexedDB，请求时通过 `X-S1-Cookie` 交给 Worker 转发，Worker 不落盘、不打日志。
+- S1 凭证只存在浏览器 IndexedDB，代理请求时通过 `X-S1-Cookie` 交给 Worker 转发，Worker 不落盘、不打日志；历史接口只接收 uid（`X-S1-Uid`），不接收 cookie。
 - Worker 只向 `stage1st.com` 及其子域转发凭证；第三方图床一律剥离。
 - 帖子正文经 DOMPurify 清洗后由 DOM→React 映射渲染，不使用 `innerHTML`。
 - `HISTORY_SECRET` 让 D1 里只有 `HMAC(uid)`，没有明文身份。

@@ -5,7 +5,7 @@
 
 ## 1. 原则
 
-1. 只在浏览器解析（Worker 唯一的 HTML 读取是身份探针的正则，见 architecture.md §2.1）。
+1. 只在浏览器解析（Worker 唯一的 HTML 读取是旧客户端过渡期的身份探针正则，见 architecture.md §2.1）。
 2. 解析失败抛 `ParseError(code, detail)`，绝不返回半成品让 UI 猜；UI 有对应中文文案与重试。
 3. 选择器只依赖**已验证结构**，不猜类名；S1 改版时只需改 `selectors.ts` + 夹具回归。
 4. 不做日期解析（保留上游原文），不做楼号推算（不连续），不拼 URL（一律基于 `new URL(base)`）。

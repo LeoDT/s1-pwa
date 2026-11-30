@@ -1,6 +1,6 @@
 /**
  * /api/history* 契约见 docs/data-model.md §4.6。
- * 所有端点都要求有效的上游登录态；userKey 由 identity.ts 从 cookie 派生。
+ * 身份取自客户端声明的 `x-s1-uid`；userKey 由 identity.ts 派生，D1 不存明文 uid。
  */
 import { READING_SCHEMA_VERSION } from '../../shared/progress'
 import type { ProgressRow } from '../../shared/types'
