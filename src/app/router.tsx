@@ -59,7 +59,7 @@ const browseRoute = createRoute({
   component: BrowseRoute,
 })
 
-const routeTree = rootRoute.addChildren([
+export const routeTree = rootRoute.addChildren([
   createRoute({ getParentRoute: () => rootRoute, path: '/', component: IndexRoute }),
   browseRoute.addChildren([
     createRoute({ getParentRoute: () => browseRoute, path: '/f/$fid' }),
@@ -136,10 +136,8 @@ export function createAppRouter(initialEntry?: string) {
   return instance
 }
 
-export const router = createAppRouter('/')
-
 declare module '@tanstack/react-router' {
   interface Register {
-    router: typeof router
+    router: ReturnType<typeof createAppRouter>
   }
 }

@@ -32,7 +32,20 @@ function userscriptBanner(): Plugin {
     generateBundle(_options, bundle) {
       for (const output of Object.values(bundle)) {
         if (output.type === 'chunk' && output.fileName.endsWith('.user.js')) {
-          output.code = `${USERSCRIPT_HEADER}\n${output.code}`
+          output.code = [
+            USERSCRIPT_HEADER,
+            ';try {',
+            output.code,
+            '} catch (err) {',
+            '  try {',
+            '    var b = document.createElement("pre");',
+            '    b.style.cssText = "position:fixed;inset:12px 12px auto 12px;z-index:2147483647;max-height:70vh;overflow:auto;padding:12px;border-radius:10px;background:#9c2c2f;color:#fff;font:12px/1.4 monospace;white-space:pre-wrap;word-break:break-all";',
+            '    b.textContent = "[S1 Reader Init Error]\\n" + (err && err.stack ? err.stack : String(err));',
+            '    (document.body || document.documentElement).appendChild(b);',
+            '  } catch (_) {}',
+            '}',
+            '',
+          ].join('\n')
         }
       }
     },

@@ -16,6 +16,9 @@ export function isReaderActivated(href = window.location.href): boolean {
 }
 
 export function isWafPage(doc: Document = document): boolean {
+  const bodyClass = doc.body?.className ?? ''
+  if (/\bpg_(?:index|forumdisplay|viewthread|logging)\b/.test(bodyClass)) return false
+  if (doc.querySelector('#wp, .forumlist, .threadlist, .viewthread, #loginform')) return false
   return isWafChallengeHtml(doc.documentElement?.outerHTML ?? '')
 }
 
