@@ -1,8 +1,8 @@
-# 油猴脚本迁移方案（进行中：S0）
+# 油猴脚本迁移方案（进行中：S6 真机试用）
 
-> 状态：**已在 `feat/userscript` 分支启动 S0 真机验证**。生产分支 `main` 仍为 PWA + Worker + D1，验收完成前不合入。
-> 已落地准备：**U06（客户端 `X-S1-Uid`）已合入 `main`**；Worker CORS 预检与响应头已在 `feat/userscript` 分支就绪。
-> 初稿日期：2026-11-29；修订日期：2026-12-01（明确全端油猴、轻 DOM 接管、桌面 UA 策略与客户端 WAF 守卫）。
+> 状态：**`feat/userscript` 分支已完成 S0–S4，进入双端日常试用（S6）**。生产分支 `main` 仍为 PWA + Worker + D1，验收满意后再执行 S5 服务端清理并合入 `main`。
+> 已落地准备：**U06（客户端 `X-S1-Uid`）已合入 `main`**；Worker CORS（`fa9c9fe`）与完整油猴客户端构建（`dist/s1-reader.user.js`）均已在 `feat/userscript` 分支就绪并通过 Firefox + iOS Safari 实测。
+> 初稿日期：2026-11-29；修订日期：2026-12-01（记录全端油猴、轻 DOM 接管、双端兼容修复与当前进度）。
 
 ## 1. 背景
 
@@ -44,17 +44,17 @@
 ## 3. 目标架构
 
 ```
-Safari（stage1st.com/2b/*）
-┌─────────────────────────────────────────────────────────────┐
-│  Userscript（本地脚本，单文件 IIFE + 内联 CSS）               │
-│   ├── host overlay + Shadow DOM                             │
-│   ├── React App（复用现有 src/app、components、features）     │
-│   ├── parser（复用现有 DOMParser + 选择器）                   │
-│   ├── fetch(同源) ──► stage1st.com（自动带 cookie / Referer） │
-│   ├── IndexedDB：progress / outbox / boards / 尺寸元数据      │
-│   └── GM 存储：同步令牌（清站点数据不丢）                     │
-└──────────────────────────┬──────────────────────────────────┘
-                           │ 跨域 fetch + CORS（仅历史）
+iOS Safari（Userscripts） / 桌面 Firefox & Chrome（Tampermonkey）
+┌────────────────────────────────────────────────────────────────────┐
+│  Userscript（dist/s1-reader.user.js，单文件 IIFE + 内联 CSS）        │
+│   ├── WAF 守卫 + 轻 DOM 接管（未激活时挂右下角入口按钮）             │
+│   ├── React App（memory 路由 + 复用现有 src/app、components、features）│
+│   ├── parser（复用现有 DOMParser + 手机版选择器）                   │
+│   ├── S1 传输层：iOS 同源 fetch / 桌面 GM.xmlHttpRequest(手机 UA)   │
+│   ├── IndexedDB：progress / outbox / boards / 尺寸元数据            │
+│   └── GM 存储：同步令牌 + Worker 地址（清站点数据不丢）              │
+└──────────────────────────┬─────────────────────────────────────────┘
+                           │ 跨域 fetch + CORS（仅历史与健康检查）
                   ┌────────▼────────┐
                   │ Cloudflare Worker│
                   │  /api/health     │
@@ -271,40 +271,43 @@ CORS：
 | Userscripts 仅 Safari | 其他 iOS 浏览器不可用 | 已接受 |
 | 同步令牌泄露 | 他人可读写历史 | 单用户部署；不要分享令牌 |
 
-## 9. Spike 验收清单（迁移前必须通过）
+## 9. Spike 验收清单（已通过）
 
-测试脚本见 `scripts/spike.user.js`（访问 `https://stage1st.com/2b/?s1r_spike=1` 触发）。
+测试脚本见 `scripts/spike.user.js`（访问 `https://stage1st.com/2b/?s1r_spike=1` 触发），已于 2026-12-01 在本机 Firefox + Tampermonkey 与 iPhone iOS Safari + Userscripts 实测通过（S1 上游图片服务当时偶发异常，单独记录不阻塞）。
 
-1. **WAF 放行与接管**：入口命中 S1 滑块页时脚本自动放行；完成滑块回到 `?s1r_spike=1` 后能正常接管页面并渲染验证面板。
-2. **iOS Safari 同源 `fetch`**：`fetch('https://stage1st.com/2b/forum.php?mobile=2', { credentials: 'same-origin' })` 拿到手机版 HTML（含 `pg_index` / `.forumlist`）且能读出登录态 `discuz_uid`。
-3. **桌面 Firefox/Chrome `GM.xmlHttpRequest` 改 UA**：携带 `User-Agent: MOBILE_UA` 请求 `forum.php?mobile=2`，确认不会被 302 到 `mobile=no`，返回手机版 HTML 且带登录态 `discuz_uid`。
-4. **`findpost` 定位**：请求一次 `mod=redirect&goto=findpost`，从最终地址（`response.url` / `finalUrl`）能取到 `page=N`。
-5. **GM 存储 + 跨域历史往返**：`GM.setValue/getValue` 读写同步令牌；从 `stage1st.com` 跨域请求 Worker `/api/health`、`GET /api/history?limit=1`（以及可选的测试项 `PUT (keepalive: true)` + `DELETE`），CORS 与 D1 往返成功。
-6. **图片直连**：直接 `<img src>` 加载站内图、`static.stage1st.com` 图、外站图，无防盗链/Referer 问题。
+### 9.1 实测踩坑与已落地的平台兼容处理
 
-若 3 失败（桌面 `GM.xmlHttpRequest` 无法覆盖 UA 或被 WAF 拒绝）：再评估桌面端替代方案（例如桌面解析器或 Tampermonkey 高级请求模式）。
-若 5 失败：检查 Worker CORS 预检与响应头；必要时历史请求改走 `GM.xmlHttpRequest`（失去 `keepalive`，靠 outbox 补偿）。
+以下 4 项均在真机/桌面实测中暴露并已修复，后续迭代切勿回退：
 
-## 10. 迁移顺序（若实施）
+1. **桌面端 UA 策略（`src/lib/proxy.ts`）**：桌面浏览器同源 `fetch('forum.php?mobile=2')` 会被 S1 302 回 `mobile=no` 返回桌面模板；改由 `GM.xmlHttpRequest` 覆盖 `User-Agent: MOBILE_UA` 发送请求，自动复用浏览器登录态与 ESA clearance，首页/列表/帖子/`findpost` 全通过。
+2. **iOS 固定走同源 `fetch`（`src/lib/proxy.ts`、`src/lib/locate.ts`）**：iOS `quoid/userscripts` 的 `GM.xmlHttpRequest` 不会把 302 后的最终地址写回 `finalUrl`，且会触发额外网络权限弹窗；因此移动端 UA 固定走同源 `fetch`，同时 `locate.ts` 增加落地页 HTML 分页解析兜底。
+3. **Firefox + Tampermonkey 沙箱 Xray 兼容（`src/app/router.tsx`、`src/lib/api.ts`）**：
+   - 跨隔间 Xray 包装的 `URLSearchParams.prototype.entries()` 不可迭代，会触发 TanStack Router 默认 `parseSearch` 报 `TypeError: t.entries() is not iterable` → 改为纯 JS `parseSearchString` / `stringifySearchObject`。
+   - 沙箱内 `fetch` 传入 `Headers` 实例或跨域 `keepalive: true` 可能抛 `InvalidStateError` → `api.ts` 将请求头统一转为普通对象，并在 `keepalive` 抛异常时自动降级普通 `fetch`（配合 `outbox` 保底）。
+4. **iOS `quoid/userscripts` 注入期兼容（`vite.config.ts`、`src/main.tsx`）**：
+   - Vite 8 默认 OXC 压缩器把普通字符串改成反引号模板字面量，产生大量 `` $` `` 与 `$&` 序列，破坏 iOS Userscripts 的注入包装导致解析期静默失效；改为构建阶段关闭 OXC 压缩、用 `esbuild` 压缩为纯 ASCII 并消除 `` $` `` / `$&` / `$'`。
+   - 产物顶部补前导分号与外层 `try/catch` 屏幕内报错浮层，并保留 `?s1r_debug=1` 诊断视图以便无 Mac 排查。
 
-- **S0**：spike，不改现有代码。
-- **S1**：新增 userscript 构建与宿主，现有 PWA 构建保持可用（同一份 `src`，两个入口）。
-- **S2**：替换传输层与会话；此时 PWA 入口仍可回退。
-- **S3**：图片/DB 精简。
-- **S4**：✅ 历史 API 已支持 `x-s1-uid` 并保留 cookie 探针兼容旧 PWA；✅ PWA 客户端已切换为发送 `x-s1-uid`。迁移时只需在油猴客户端发同一个头，并在 S5 删除探针。
-- **S5**：删除 PWA/Worker 代理与旧测试，更新 README/docs；最后移除兼容分支。
-- **S6**：iOS 真机验收；确认后再考虑下线 PWA。
+## 10. 迁移进度
 
-每一步都应可回滚：D1 结构不变，旧 PWA 在 S5 之前仍可运行；历史接口同时接受两种身份来源。
+- **S0** ✅：真机/桌面 spike 验证通过（Firefox + Tampermonkey、iOS Safari + Userscripts），Worker CORS（`fa9c9fe`）就绪。
+- **S1** ✅：单文件 IIFE `.user.js` 构建（`vite.config.ts` + `esbuild`）、轻 DOM 接管与 WAF 启动守卫（`src/userscript/host.ts`）、memory 路由与 `sessionStorage` 恢复（`src/app/router.tsx`）。
+- **S2** ✅：双端直连传输层（`src/lib/proxy.ts`）、客户端 WAF 识别（`src/lib/waf.ts`）、精简 `session`/`locate`/`attachments`，移除客户端登录表单、cookie jar、家庭代理设置与验证桥接。
+- **S3** ✅：删除 `imageStore`、`ProxyImage` 改为原生 `<img>` 直连、精简 `db.ts` 与设置面板。
+- **S4** ✅：历史接口 `X-S1-Uid` + Worker CORS + GM 存储同步令牌与 Worker 地址 + `keepalive` 兼容回退。
+- **S6** 🔄：**当前阶段**——双端日常试用验证（登录、WAF 恢复、跨设备历史同步、长帖阅读体验）。
+- **S5** ⏳：待 S6 验收满意后执行——删除服务端旧代理路由（`server/core/{proxy,fetchUpstream,image,file,cookies,waf}.ts`）、家庭代理（`server/node/*`）、PWA 静态资产与 `wrangler.jsonc` assets 绑定，清理过渡期 cookie 探针并合入 `main`。
+
+每一步均可回滚：D1 结构不变，`main` 分支生产 PWA 在 S5 合入前完全不受影响。
 
 ## 11. 明确不做
 
 - 不做离线图片缓存、图片缓存统计、缓存清理 UI。
 - 不做应用内 S1 登录表单、formhash、cookie jar、访问令牌代理鉴权。
-- 不做 WAF/滑块验证与家庭代理。
+- 不做服务端 WAF/滑块代理桥与家庭代理。
 - 不做油猴脚本的自动静默更新。
-- 不提前抽「双形态共享核心」；除非之后确实要长期同时维护 PWA 与油猴。
-- 不支持 iOS 其他浏览器、Android、Chrome。
+- 不长期维护 PWA 与油猴双形态。
+- 不支持 iOS 非 Safari 浏览器或 Android。
 
 ## 12. 相关文档
 
