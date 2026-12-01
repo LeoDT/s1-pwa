@@ -19,7 +19,6 @@ vi.mock('@/features/browse/queries', () => ({
   useBoardTree: mocks.tree,
   fetchForumPage: vi.fn(),
 }))
-vi.mock('@/features/auth/TokenForm', () => ({ TokenForm: () => createElement('div', null, 'token form') }))
 
 import { Gate } from '@/app/gate'
 import { BoardsPanel } from '@/features/boards/BoardsPanel'
@@ -44,21 +43,9 @@ describe('deferred loading entrypoints', () => {
     vi.clearAllMocks()
   })
 
-  it('Gate keeps children unmounted and blank until delayed skeleton', () => {
-    mocks.query.mockReturnValue(pending)
-    act(() => root.render(createElement(Gate, null, createElement('div', null, 'protected children'))))
-    expect(host.textContent).toBe('')
-    expect(host.textContent).not.toContain('protected children')
-
-    act(() => vi.advanceTimersByTime(199))
-    expect(host.textContent).toBe('')
-    act(() => vi.advanceTimersByTime(1))
-    expect(host.querySelector('.animate-pulse')).not.toBeNull()
-    expect(host.textContent).not.toContain('protected children')
-
-    mocks.query.mockReturnValue({ isPending: false, isError: false, data: { authRequired: false } })
-    act(() => root.render(createElement(Gate, null, createElement('div', null, 'protected children'))))
-    expect(host.textContent).toBe('protected children')
+  it('Gate does not block browsing in userscript mode', () => {
+    act(() => root.render(createElement(Gate, null, createElement('div', null, 'reader content'))))
+    expect(host.textContent).toBe('reader content')
   })
 
   it('BoardsPanel delays pending skeleton without exposing empty state', () => {

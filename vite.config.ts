@@ -1,48 +1,50 @@
-import { defineConfig } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
-import { VitePWA } from 'vite-plugin-pwa'
 import path from 'node:path'
+import pkg from './package.json' with { type: 'json' }
 
 const root = import.meta.dirname
 
-export default defineConfig({
-  plugins: [
-    react(),
-    tailwindcss(),
-    VitePWA({
-      registerType: 'autoUpdate',
-      includeAssets: ['icon.svg', 'icons/*.png'],
-      manifest: {
-        name: 'S1 Reader',
-        short_name: 'S1 Reader',
-        description: 'Stage1st 阅读器',
-        lang: 'zh-CN',
-        start_url: '/',
-        scope: '/',
-        display: 'standalone',
-        theme_color: '#d0d7bb',
-        background_color: '#f6f7eb',
-        icons: [
-          { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
-          { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' },
-          {
-            src: '/icons/maskable-512.png',
-            sizes: '512x512',
-            type: 'image/png',
-            purpose: 'maskable',
-          },
-        ],
-      },
-      workbox: {
-        // 只预缓存应用壳；/api 由网络与现有 Cache API 各自负责，SW 不接管
-        globPatterns: ['**/*.{js,css,html,svg,png,webmanifest}'],
-        navigateFallback: '/index.html',
-        navigateFallbackDenylist: [/^\/api\//],
-        cleanupOutdatedCaches: true,
-      },
-    }),
-  ],
+const USERSCRIPT_HEADER = [
+  '// ==UserScript==',
+  '// @name         S1 Reader',
+  '// @namespace    https://github.com/leodt/s1-pwa',
+  `// @version      ${pkg.version}`,
+  '// @description  Stage1st 阅读器（支持跨设备同步阅读历史）',
+  '// @match        https://stage1st.com/2b/*',
+  '// @match        https://stage1st.com/2b',
+  '// @run-at       document-end',
+  '// @inject-into  content',
+  '// @grant        GM.getValue',
+  '// @grant        GM.setValue',
+  '// @grant        GM.xmlHttpRequest',
+  '// @connect      stage1st.com',
+  '// @noframes',
+  '// ==/UserScript==',
+  '',
+].join('\n')
+
+function userscriptBanner(): Plugin {
+  return {
+    name: 's1-userscript-banner',
+    apply: 'build',
+    generateBundle(_options, bundle) {
+      for (const output of Object.values(bundle)) {
+        if (output.type === 'chunk' && output.fileName.endsWith('.user.js')) {
+          output.code = `${USERSCRIPT_HEADER}\n${output.code}`
+        }
+      }
+    },
+  }
+}
+
+export default defineConfig(({ mode }) => ({
+  publicDir: false,
+  plugins: [react(), tailwindcss(), userscriptBanner()],
+  define: {
+    'process.env.NODE_ENV': JSON.stringify(mode === 'development' ? 'development' : 'production'),
+  },
   resolve: {
     alias: {
       '@': path.resolve(root, 'src'),
@@ -57,6 +59,13 @@ export default defineConfig({
   },
   build: {
     target: 'es2022',
-    sourcemap: true,
+    sourcemap: false,
+    cssCodeSplit: false,
+    lib: {
+      entry: path.resolve(root, 'src/main.tsx'),
+      name: 'S1Reader',
+      formats: ['iife'],
+      fileName: () => 's1-reader.user.js',
+    },
   },
-})
+}))

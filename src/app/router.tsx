@@ -1,4 +1,5 @@
 import {
+  createMemoryHistory,
   createRootRoute,
   createRoute,
   createRouter,
@@ -7,6 +8,7 @@ import {
   useParams,
   useRouterState,
 } from '@tanstack/react-router'
+import { resolveInitialRoute, saveLastRoute } from '@/userscript/host'
 import { Shell } from './shell'
 import { Gate } from './gate'
 import { ChromeProvider } from './chrome'
@@ -70,7 +72,22 @@ const routeTree = rootRoute.addChildren([
   createRoute({ getParentRoute: () => rootRoute, path: '/debug', component: StatusPage }),
 ])
 
-export const router = createRouter({ routeTree, defaultPreload: 'intent' })
+export function createAppRouter(initialEntry?: string) {
+  const memoryHistory = createMemoryHistory({
+    initialEntries: [initialEntry ?? resolveInitialRoute()],
+  })
+  const instance = createRouter({
+    routeTree,
+    history: memoryHistory,
+    defaultPreload: 'intent',
+  })
+  instance.subscribe('onResolved', (event) => {
+    saveLastRoute(event.toLocation.pathname)
+  })
+  return instance
+}
+
+export const router = createAppRouter('/')
 
 declare module '@tanstack/react-router' {
   interface Register {

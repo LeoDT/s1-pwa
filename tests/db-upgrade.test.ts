@@ -7,7 +7,7 @@ function openSeedDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, 1)
     request.onupgradeneeded = () => {
-      for (const name of ['kv', 'jar', 'progress', 'outbox', 'boards', 'imgMeta', 'meta']) {
+      for (const name of ['kv', 'progress', 'outbox', 'boards', 'meta']) {
         request.result.createObjectStore(name)
       }
     }
@@ -18,13 +18,11 @@ function openSeedDatabase(): Promise<IDBDatabase> {
 
 function seed(db: IDBDatabase): Promise<void> {
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(['kv', 'jar', 'progress', 'outbox', 'boards', 'imgMeta', 'meta'], 'readwrite')
+    const tx = db.transaction(['kv', 'progress', 'outbox', 'boards', 'meta'], 'readwrite')
     tx.objectStore('kv').put({ uid: 77, username: 'alice' }, 'session')
-    tx.objectStore('jar').put('cookie-data', 'cookies')
     tx.objectStore('progress').put({ old: 'legacy-progress' }, 1)
     tx.objectStore('outbox').put({ old: 'legacy-outbox' }, 1)
     tx.objectStore('boards').put([{ fid: 1 }], 'boards')
-    tx.objectStore('imgMeta').put({ width: 12 }, 'image')
     tx.objectStore('meta').put('meta-data', 'key')
     tx.oncomplete = () => resolve()
     tx.onerror = () => reject(tx.error)
@@ -65,9 +63,7 @@ describe('IndexedDB v2 progress upgrade', () => {
     expect(await db.idbGet('progress', 1)).toBeUndefined()
     expect(await db.idbGet('outbox', 1)).toBeUndefined()
     expect(await db.idbGet('kv', 'session')).toEqual({ uid: 77, username: 'alice' })
-    expect(await db.idbGet('jar', 'cookies')).toBe('cookie-data')
     expect(await db.idbGet('boards', 'boards')).toEqual([{ fid: 1 }])
-    expect(await db.idbGet('imgMeta', 'image')).toEqual({ width: 12 })
     expect(await db.idbGet('meta', 'key')).toBe('meta-data')
   })
 })

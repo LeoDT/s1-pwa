@@ -1,5 +1,6 @@
 import type { ApiErrorBody } from '@shared/types'
 import { getAppToken } from './appToken'
+import { getWorkerOrigin } from './workerOrigin'
 
 export { getAppToken, setAppToken } from './appToken'
 
@@ -19,7 +20,26 @@ type JsonInit = Omit<RequestInit, 'body'> & { json?: unknown; body?: BodyInit }
 
 export type { JsonInit }
 
-/** 同源 JSON API 调用：自动带访问令牌、统一错误包装。 */
+async function resolveApiUrl(path: string): Promise<string> {
+  if (/^https?:\/\//i.test(path)) return path
+  const origin = await getWorkerOrigin()
+  return origin ? `${origin}${path}` : path
+}
+
+async function fetchWithKeepaliveFallback(url: string, init: RequestInit): Promise<Response> {
+  if (!init.keepalive) return fetch(url, init)
+  try {
+    return await fetch(url, init)
+  } catch (error) {
+    // Firefox 内容脚本沙箱里跨域 keepalive fetch 可能抛 InvalidStateError；
+    // 退回普通 fetch，同时 outbox 保证离线/关闭标签后下次启动补传。
+    if (error instanceof DOMException && error.name === 'AbortError') throw error
+    const { keepalive: _ignored, ...withoutKeepalive } = init
+    return fetch(url, withoutKeepalive)
+  }
+}
+
+/** Worker JSON API 调用：自动解析 Worker 域名、带同步令牌、统一错误包装。 */
 export async function apiFetch<T>(path: string, init: JsonInit = {}): Promise<T> {
   const { json: payload, headers: rawHeaders, ...rest } = init
   const headers = new Headers(rawHeaders)
@@ -33,9 +53,20 @@ export async function apiFetch<T>(path: string, init: JsonInit = {}): Promise<T>
     body = JSON.stringify(payload)
   }
 
-  const response = await fetch(path, { ...rest, headers, body })
+  const url = await resolveApiUrl(path)
+  const response = await fetchWithKeepaliveFallback(url, { ...rest, headers, body })
   const text = await response.text()
-  const parsed = text ? (JSON.parse(text) as unknown) : null
+  let parsed: unknown = null
+  if (text) {
+    try {
+      parsed = JSON.parse(text) as unknown
+    } catch {
+      if (!response.ok) {
+        throw new ApiError(`http_${response.status}`, `请求失败（${response.status}）`, response.status)
+      }
+      throw new ApiError('bad_response', '同步服务返回了无法识别的内容', response.status)
+    }
+  }
 
   if (!response.ok) {
     const error = parsed as Partial<ApiErrorBody> | null

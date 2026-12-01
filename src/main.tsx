@@ -2,41 +2,77 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider } from '@tanstack/react-router'
-import { router } from '@/app/router'
+import { createAppRouter } from '@/app/router'
 import { ImageLightbox } from '@/components/ImageLightbox'
-import { applyPrefs, getPrefs } from '@/lib/prefs'
-import { pruneImageCache } from '@/lib/imageStore'
 import { pruneImageDimensions } from '@/lib/imageDimensions'
-import { startContentProxyLifecycle } from '@/lib/contentProxy'
-import '@/styles/tokens.css'
+import { applyPrefs, getPrefs } from '@/lib/prefs'
+import {
+  isReaderActivated,
+  isWafPage,
+  mountEntryLauncher,
+  takeoverDocument,
+} from '@/userscript/host'
+import appCss from '@/styles/tokens.css?inline'
 
-startContentProxyLifecycle()
-applyPrefs(getPrefs())
-void pruneImageCache().catch(() => undefined)
-void pruneImageDimensions().catch(() => undefined)
-// 图片缓存与阅读进度都在本地；申请持久化，降低被系统回收的概率。
-// 浏览器可能直接拒绝（尤其 Safari），失败不影响使用。
-if (navigator.storage?.persist) void navigator.storage.persist().catch(() => undefined)
+function mountApp(container: HTMLElement): void {
+  applyPrefs(getPrefs())
+  void pruneImageDimensions().catch(() => undefined)
 
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      retry: 1,
-      staleTime: 30_000,
-      refetchOnWindowFocus: false,
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: {
+        retry: 1,
+        staleTime: 30_000,
+        refetchOnWindowFocus: false,
+      },
     },
-  },
-})
+  })
 
-const container = document.getElementById('root')
-if (!container) throw new Error('缺少 #root 容器')
+  const router = createAppRouter()
 
-createRoot(container).render(
-  <StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
-      {/* 应用级单例：不属于任何页面/内容节点 */}
-      <ImageLightbox />
-    </QueryClientProvider>
-  </StrictMode>,
-)
+  createRoot(container).render(
+    <StrictMode>
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+        {/* 应用级单例：不属于任何页面/内容节点 */}
+        <ImageLightbox />
+      </QueryClientProvider>
+    </StrictMode>,
+  )
+}
+
+function boot(): void {
+  // 命中 S1 阿里云 ESA 滑块页时直接放行，确保用户能完成验证
+  if (isWafPage()) return
+
+  // 本地开发（vite dev，不在 stage1st.com）直接挂载到 #root
+  const isUpstreamHost =
+    window.location.hostname === 'stage1st.com' ||
+    window.location.hostname.endsWith('.stage1st.com')
+
+  if (!isUpstreamHost) {
+    const devRoot = document.getElementById('root')
+    if (devRoot) {
+      const style = document.createElement('style')
+      style.setAttribute('data-s1r-style', '1')
+      style.textContent = appCss
+      document.head.appendChild(style)
+      mountApp(devRoot)
+      return
+    }
+  }
+
+  if (!isReaderActivated()) {
+    mountEntryLauncher()
+    return
+  }
+
+  const container = takeoverDocument(appCss)
+  mountApp(container)
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', boot, { once: true })
+} else {
+  boot()
+}

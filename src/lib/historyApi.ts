@@ -1,7 +1,8 @@
 import type { ProgressIndexRow, ProgressRow, Session } from '@shared/types'
 import { READING_SCHEMA_VERSION } from '@shared/progress'
-import { apiFetch, ApiError, type JsonInit } from './api'
+import { apiFetch, ApiError, getAppToken, type JsonInit } from './api'
 import { idbGet } from './db'
+import { hasGmStorage } from './gm'
 import { progressGeneration } from './progressEvents'
 
 export async function fetchHistory(limit = 50, offset = 0): Promise<ProgressRow[]> {
@@ -31,6 +32,9 @@ async function historyFetch<T>(path: string, init: JsonInit = {}, accountId?: nu
   const generation = progressGeneration()
   const session = await idbGet<Session>('kv', 'session')
   if (!session) throw new ApiError('auth_required', '登录已过期，请重新登录', 401)
+  if (hasGmStorage() && !(await getAppToken())) {
+    throw new ApiError('token_required', '请先在设置中填写同步令牌', 401)
+  }
   if (accountId !== undefined && (session.uid !== accountId || generation !== progressGeneration())) {
     throw new ApiError('reading_account_changed', '账号已切换，取消旧阅读记录上传', 409)
   }

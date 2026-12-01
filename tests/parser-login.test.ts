@@ -3,7 +3,6 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { parsePage, parsePageInfo, parseUid } from '@/lib/parser/dom'
 import { loginErrorMessage, parseLoginForm } from '@/lib/parser/login'
-import { buildLoginRequest } from '@/lib/session'
 
 const fixtures = path.resolve(import.meta.dirname, 'fixtures')
 
@@ -70,35 +69,5 @@ describe('登录失败页解析', () => {
 
   it('提取上游错误原文而不是「返回上一页」链接', () => {
     expect(loginErrorMessage(page)).toMatch(/登录失败/)
-  })
-})
-
-describe('登录请求构造', () => {
-  const page = parsePage(
-    fixture('login.html'),
-    'https://stage1st.com/2b/member.php?mod=logging&action=login&mobile=2',
-  )
-  const form = parseLoginForm(page)!
-
-  it('把 formhash 放进查询串（绕开 Discuz 对 POST body 的双重解码扫描）', () => {
-    const request = buildLoginRequest(form, { username: 'u', password: 'p' })
-    const url = new URL(request.url)
-    expect(url.searchParams.get('formhash')).toBe(form.formhash)
-    expect(url.searchParams.get('action')).toBe('login')
-    expect(url.searchParams.get('loginsubmit')).toBe('yes')
-  })
-
-  it('密码等字段按表单编码，不破坏 body 结构', () => {
-    const request = buildLoginRequest(form, {
-      username: 'u',
-      password: "a(b)c&d=e f",
-      questionid: '1',
-      answer: "x'y",
-    })
-    const body = new URLSearchParams(request.body)
-    expect(body.get('password')).toBe("a(b)c&d=e f")
-    expect(body.get('answer')).toBe("x'y")
-    expect(body.get('formhash')).toBe(form.formhash)
-    expect(body.get('cookietime')).toBe('2592000')
   })
 })
