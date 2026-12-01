@@ -99,6 +99,10 @@ describe('userscript transport & Worker API client', () => {
     expect(result).toEqual({ ok: true })
     expect(fetchSpy).toHaveBeenCalledTimes(2)
     expect(fetchSpy.mock.calls[0]![0]).toBe('https://worker.example/api/history/42')
+    expect(fetchSpy.mock.calls[0]![1].headers).toEqual({
+      'x-app-token': 'my-sync-token',
+      'content-type': 'application/json; charset=utf-8',
+    })
     expect(fetchSpy.mock.calls[0]![1].keepalive).toBe(true)
     expect(fetchSpy.mock.calls[1]![1].keepalive).toBeUndefined()
   })

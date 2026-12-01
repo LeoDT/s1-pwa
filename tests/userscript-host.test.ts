@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createAppRouter, parseSearchString, stringifySearchObject } from '@/app/router'
 import {
   buildNativeS1Url,
   buildReaderEntryUrl,
@@ -77,5 +78,19 @@ describe('userscript host & light-DOM takeover', () => {
     mountEntryLauncher()
     mountEntryLauncher()
     expect(document.querySelectorAll('#s1r-entry-launcher').length).toBe(1)
+  })
+
+  it('parses and navigates search strings without relying on URLSearchParams.entries()', async () => {
+    const spy = vi.spyOn(URLSearchParams.prototype, 'entries').mockImplementation(() => ({}) as never)
+    try {
+      expect(parseSearchString('?a=1&b=hello+world&a=2')).toEqual({ a: ['1', '2'], b: 'hello world' })
+      expect(stringifySearchObject({ a: ['1', '2'], b: 'hi' })).toBe('?a=1&a=2&b=hi')
+      const router = createAppRouter('/f/6?s1r=1')
+      await router.load()
+      expect(router.state.location.pathname).toBe('/f/6')
+      expect(spy).not.toHaveBeenCalled()
+    } finally {
+      spy.mockRestore()
+    }
   })
 })

@@ -39,17 +39,36 @@ async function fetchWithKeepaliveFallback(url: string, init: RequestInit): Promi
   }
 }
 
+function toPlainHeaders(raw: HeadersInit | undefined): Record<string, string> {
+  const result: Record<string, string> = {}
+  if (!raw) return result
+  if (Array.isArray(raw)) {
+    for (const [key, value] of raw) result[key.toLowerCase()] = value
+    return result
+  }
+  if (typeof (raw as Headers).forEach === 'function') {
+    ;(raw as Headers).forEach((value, key) => {
+      result[key.toLowerCase()] = value
+    })
+    return result
+  }
+  for (const [key, value] of Object.entries(raw)) {
+    result[key.toLowerCase()] = value
+  }
+  return result
+}
+
 /** Worker JSON API 调用：自动解析 Worker 域名、带同步令牌、统一错误包装。 */
 export async function apiFetch<T>(path: string, init: JsonInit = {}): Promise<T> {
   const { json: payload, headers: rawHeaders, ...rest } = init
-  const headers = new Headers(rawHeaders)
+  const headers = toPlainHeaders(rawHeaders)
 
   const token = await getAppToken()
-  if (token) headers.set('x-app-token', token)
+  if (token) headers['x-app-token'] = token
 
   let body = rest.body
   if (payload !== undefined) {
-    headers.set('content-type', 'application/json; charset=utf-8')
+    headers['content-type'] = 'application/json; charset=utf-8'
     body = JSON.stringify(payload)
   }
 

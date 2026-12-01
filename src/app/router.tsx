@@ -72,6 +72,53 @@ const routeTree = rootRoute.addChildren([
   createRoute({ getParentRoute: () => rootRoute, path: '/debug', component: StatusPage }),
 ])
 
+/**
+ * 纯 JS 查询串解析/序列化，绕开 Firefox Tampermonkey 沙箱下
+ * Xray-wrapped `URLSearchParams.prototype.entries()` 不可迭代的已知问题。
+ */
+export function parseSearchString(searchStr: string): Record<string, unknown> {
+  const raw = searchStr.startsWith('?') ? searchStr.slice(1) : searchStr
+  if (!raw) return {}
+  const result: Record<string, unknown> = {}
+  for (const part of raw.split('&')) {
+    if (!part) continue
+    const eq = part.indexOf('=')
+    const rawKey = eq === -1 ? part : part.slice(0, eq)
+    const rawVal = eq === -1 ? '' : part.slice(eq + 1)
+    let key: string
+    let val: string
+    try {
+      key = decodeURIComponent(rawKey.replace(/\+/g, ' '))
+      val = decodeURIComponent(rawVal.replace(/\+/g, ' '))
+    } catch {
+      key = rawKey
+      val = rawVal
+    }
+    const existing = result[key]
+    if (existing === undefined) result[key] = val
+    else if (Array.isArray(existing)) existing.push(val)
+    else result[key] = [existing, val]
+  }
+  return result
+}
+
+export function stringifySearchObject(search: Record<string, unknown>): string {
+  const pairs: string[] = []
+  for (const [key, value] of Object.entries(search)) {
+    if (value === undefined) continue
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        if (item !== undefined) {
+          pairs.push(`${encodeURIComponent(key)}=${encodeURIComponent(String(item))}`)
+        }
+      }
+    } else {
+      pairs.push(`${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`)
+    }
+  }
+  return pairs.length > 0 ? `?${pairs.join('&')}` : ''
+}
+
 export function createAppRouter(initialEntry?: string) {
   const memoryHistory = createMemoryHistory({
     initialEntries: [initialEntry ?? resolveInitialRoute()],
@@ -79,6 +126,8 @@ export function createAppRouter(initialEntry?: string) {
   const instance = createRouter({
     routeTree,
     history: memoryHistory,
+    parseSearch: parseSearchString,
+    stringifySearch: stringifySearchObject,
     defaultPreload: 'intent',
   })
   instance.subscribe('onResolved', (event) => {
