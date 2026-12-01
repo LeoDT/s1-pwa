@@ -285,10 +285,11 @@ function HostSection() {
 }
 
 function AboutSection() {
+  const version = (import.meta.env.VITE_APP_VERSION as string | undefined) || pkg.version
   return (
     <section className="space-y-2">
       <h3 className="text-ui font-medium text-muted">关于</h3>
-      <p className="text-meta text-muted">S1 Reader Userscript v{pkg.version}</p>
+      <p className="text-meta text-muted">S1 Reader Userscript v{version}</p>
     </section>
   )
 }

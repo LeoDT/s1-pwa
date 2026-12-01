@@ -1,4 +1,4 @@
-import { defineConfig, type Plugin } from 'vite'
+import { defineConfig, loadEnv, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { transformSync } from 'esbuild'
@@ -7,26 +7,59 @@ import pkg from './package.json' with { type: 'json' }
 
 const root = import.meta.dirname
 
-const USERSCRIPT_HEADER = [
-  '// ==UserScript==',
-  '// @name         S1 Reader',
-  '// @namespace    https://github.com/leodt/s1-pwa',
-  `// @version      ${pkg.version}`,
-  '// @description  Stage1st 阅读器（支持跨设备同步阅读历史）',
-  '// @match        https://stage1st.com/2b/*',
-  '// @match        https://stage1st.com/2b',
-  '// @run-at       document-end',
-  '// @inject-into  content',
-  '// @grant        GM.getValue',
-  '// @grant        GM.setValue',
-  '// @grant        GM.xmlHttpRequest',
-  '// @connect      stage1st.com',
-  '// @noframes',
-  '// ==/UserScript==',
-  '',
-].join('\n')
+function formatBuildTimestamp(now = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return [
+    now.getFullYear(),
+    pad(now.getMonth() + 1),
+    pad(now.getDate()),
+    pad(now.getHours()),
+    pad(now.getMinutes()),
+    pad(now.getSeconds()),
+  ].join('')
+}
 
-function userscriptBanner(): Plugin {
+function normalizeBaseUrl(raw: string | undefined): string | null {
+  const trimmed = raw?.trim().replace(/\/+$/, '') ?? ''
+  if (!trimmed) return null
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    throw new Error(`USERSCRIPT_BASE_URL 格式无效：${trimmed}`)
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error(`USERSCRIPT_BASE_URL 必须是 http:// 或 https://：${trimmed}`)
+  }
+  return trimmed
+}
+
+function buildUserscriptHeader(version: string, baseUrl: string | null): string {
+  const lines = [
+    '// ==UserScript==',
+    '// @name         S1 Reader',
+    '// @namespace    https://github.com/leodt/s1-pwa',
+    `// @version      ${version}`,
+    '// @description  Stage1st 阅读器（支持跨设备同步阅读历史）',
+    '// @match        https://stage1st.com/2b/*',
+    '// @match        https://stage1st.com/2b',
+    '// @run-at       document-end',
+    '// @inject-into  content',
+    '// @grant        GM.getValue',
+    '// @grant        GM.setValue',
+    '// @grant        GM.xmlHttpRequest',
+    '// @connect      stage1st.com',
+    '// @noframes',
+  ]
+  if (baseUrl) {
+    lines.push(`// @updateURL    ${baseUrl}/s1-reader.meta.js`)
+    lines.push(`// @downloadURL  ${baseUrl}/s1-reader.user.js`)
+  }
+  lines.push('// ==/UserScript==', '')
+  return lines.join('\n')
+}
+
+function userscriptBanner(header: string, emitMeta: boolean): Plugin {
   return {
     name: 's1-userscript-banner',
     apply: 'build',
@@ -46,7 +79,7 @@ function userscriptBanner(): Plugin {
             .replace(/\$&&/g, '$ &&')
 
           output.code = [
-            USERSCRIPT_HEADER,
+            header,
             ';try {',
             safeCode,
             '} catch (err) {',
@@ -61,38 +94,54 @@ function userscriptBanner(): Plugin {
           ].join('\n')
         }
       }
+      if (emitMeta) {
+        this.emitFile({
+          type: 'asset',
+          fileName: 's1-reader.meta.js',
+          source: header,
+        })
+      }
     },
   }
 }
 
-export default defineConfig(({ mode }) => ({
-  publicDir: false,
-  plugins: [react(), tailwindcss(), userscriptBanner()],
-  define: {
-    'process.env.NODE_ENV': JSON.stringify(mode === 'development' ? 'development' : 'production'),
-  },
-  resolve: {
-    alias: {
-      '@': path.resolve(root, 'src'),
-      '@shared': path.resolve(root, 'shared'),
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, root, '')
+  const baseUrl = normalizeBaseUrl(env.USERSCRIPT_BASE_URL)
+  const autoVersion = env.USERSCRIPT_AUTO_VERSION === '1' || env.USERSCRIPT_AUTO_VERSION === 'true'
+  const version = autoVersion ? `${pkg.version}.${formatBuildTimestamp()}` : pkg.version
+  const header = buildUserscriptHeader(version, baseUrl)
+
+  return {
+    publicDir: false,
+    plugins: [react(), tailwindcss(), userscriptBanner(header, baseUrl !== null)],
+    define: {
+      'process.env.NODE_ENV': JSON.stringify(mode === 'development' ? 'development' : 'production'),
+      'import.meta.env.VITE_APP_VERSION': JSON.stringify(version),
     },
-  },
-  server: {
-    port: 5180,
-    proxy: {
-      '/api': { target: 'http://127.0.0.1:8787', changeOrigin: false },
+    resolve: {
+      alias: {
+        '@': path.resolve(root, 'src'),
+        '@shared': path.resolve(root, 'shared'),
+      },
     },
-  },
-  build: {
-    target: 'es2022',
-    minify: false,
-    sourcemap: false,
-    cssCodeSplit: false,
-    lib: {
-      entry: path.resolve(root, 'src/main.tsx'),
-      name: 'S1Reader',
-      formats: ['iife'],
-      fileName: () => 's1-reader.user.js',
+    server: {
+      port: 5180,
+      proxy: {
+        '/api': { target: 'http://127.0.0.1:8787', changeOrigin: false },
+      },
     },
-  },
-}))
+    build: {
+      target: 'es2022',
+      minify: false,
+      sourcemap: false,
+      cssCodeSplit: false,
+      lib: {
+        entry: path.resolve(root, 'src/main.tsx'),
+        name: 'S1Reader',
+        formats: ['iife'],
+        fileName: () => 's1-reader.user.js',
+      },
+    },
+  }
+})

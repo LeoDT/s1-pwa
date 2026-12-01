@@ -22,8 +22,24 @@ pnpm build          # 输出单文件 dist/s1-reader.user.js
 
 将生成的 `dist/s1-reader.user.js` 安装到：
 
-- **Firefox / Chrome**：Tampermonkey 新建脚本粘贴保存。
+- **Firefox / Chrome**：Tampermonkey 新建脚本粘贴保存（或开启下方自动更新后通过内网 URL 直接安装）。
 - **iOS Safari**：放到 Userscripts 监控目录（确认扩展名为 `.user.js`），并在 Safari 扩展弹窗确认 **S1 Reader** 已开启；覆盖更新后建议在弹窗里关一次再开以刷新缓存。
+
+### 可选：Tampermonkey 内网自动更新
+
+复制 `.env.example` 为 `.env.local`（已被 `.gitignore` 的 `*.local` 忽略，不会提交进仓库）：
+
+```dotenv
+USERSCRIPT_BASE_URL=https://你的内网域名/脚本目录
+USERSCRIPT_AUTO_VERSION=1
+```
+
+配置后执行 `pnpm build` 会同时生成：
+
+- `dist/s1-reader.meta.js`：轻量头部文件，供 Tampermonkey 定时轮询 `@version`；
+- `dist/s1-reader.user.js`：自动注入 `@updateURL`（指向 `s1-reader.meta.js`）与 `@downloadURL`（指向 `s1-reader.user.js`）。
+
+将这两个文件放到内网静态目录（建议启用 HTTPS 并返回 `Cache-Control: no-cache`），浏览器首次访问 `.../s1-reader.user.js` 安装后，后续即可自动检查更新。未配置 `USERSCRIPT_BASE_URL` 时不会写入更新头，也不会输出 `.meta.js`。
 
 ### 使用入口
 
