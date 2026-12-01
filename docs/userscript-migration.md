@@ -1,8 +1,8 @@
-# 油猴脚本迁移预案（未执行）
+# 油猴脚本迁移方案（进行中：S0）
 
-> 状态：**预案 / 决策记录，尚未实施**。当前生产仍是 PWA + Worker + D1。
-> 例外：**U06 已提前落地**（历史接口已接受 `X-S1-Uid`，旧客户端的 cookie 探针作为过渡保留）。
-> 记录日期：2026-11-29。若将来决定迁移，按本文的决策和顺序执行；在此之前不要按本文改动其余代码。
+> 状态：**已在 `feat/userscript` 分支启动 S0 真机验证**。生产分支 `main` 仍为 PWA + Worker + D1，验收完成前不合入。
+> 已落地准备：**U06（客户端 `X-S1-Uid`）已合入 `main`**；Worker CORS 预检与响应头已在 `feat/userscript` 分支就绪。
+> 初稿日期：2026-11-29；修订日期：2026-12-01（明确全端油猴、轻 DOM 接管、桌面 UA 策略与客户端 WAF 守卫）。
 
 ## 1. 背景
 
@@ -21,24 +21,24 @@
 | PWA 安装、全屏、离线壳、自动更新 | **可以妥协**，不是硬需求 |
 | 跨设备阅读历史 | **核心需求，必须保留** |
 | 应用级图片缓存/缓存统计 | **可以删除**，依赖浏览器 HTTP 缓存 |
-| 目标平台 | iOS Safari（Userscripts）；桌面 Safari 顺带可用 |
-| 其他浏览器 | 不在本次范围 |
+| 目标平台 | **全端油猴**：iOS Safari（`quoid/userscripts`）+ 桌面 Firefox / Chrome（Tampermonkey） |
+| 双形态维护 | 不长期维护 PWA + 油猴双端；验证通过后统一迁到油猴 |
 
 ## 2. 决策摘要
 
 | ID | 决策 | 备注 |
 |---|---|---|
-| U01 | 采用「完整 SPA 注入 overlay」形态，而不是渐进增强 S1 原生页面 | 保住现有 UI/手势/键盘/灯箱；代码复用最高 |
-| U02 | 脚本只匹配 `https://stage1st.com/2b/*`，`@run-at document-start`，`@inject-into content` | content 上下文才能用 GM API |
-| U03 | 用 Shadow DOM 承载 React 应用 | 隔离 Tailwind 与 S1 页面样式；portal、`getElementById` 做少量适配 |
+| U01 | 采用「完整 SPA 全页接管」形态，而不是渐进增强 S1 原生页面 | 保住现有 UI/手势/键盘/灯箱；代码复用最高 |
+| U02 | 脚本匹配 `https://stage1st.com/2b/*`，入口命中时先检查是否为 WAF 滑块页，再接管 | 不盲目 `window.stop()`；确保 S1 人机验证页能正常完成 |
+| U03 | 采用**轻 DOM 接管**（移除 S1 样式表、清空 `body`、写入 `#root` 与样式），不用 Shadow DOM | 避开 Tailwind v4 `@property`、`:root`/`rem`、portal、`keyboard.ts` 的 Shadow DOM 兼容坑 |
 | U04 | 路由从 browser history 改为 **memory history**，最后路由存 `sessionStorage` | 不污染 S1 URL；沿用现有「固定层级、不堆历史」的导航设计 |
 | U05 | **保留 Cloudflare Worker + D1 + `HISTORY_SECRET`**，只替换身份来源 | `userKey` 不变，老历史零迁移 |
 | U06 | 身份从「worker 拿 cookie 探针」改为客户端 `X-S1-Uid` 请求头 | ✅ 已实施；uid 来自页面 `discuz_uid`；单用户部署下信任级别与现有令牌一致 |
 | U07 | 同步令牌复用现有 `ACCESS_TOKEN`，存入 **GM 存储** | 清网站数据不会丢；每台设备填一次 |
-| U08 | 删除 `imageStore` 与 `imgMeta`，图片直接 `<img>` | 依赖 Safari HTTP 缓存；保留尺寸元数据与省流量模式 |
+| U08 | 删除 `imageStore` 与 `imgMeta`，图片直接 `<img>` | 依赖浏览器 HTTP 缓存；保留尺寸元数据与省流量模式 |
 | U09 | 删除 PWA/Service Worker/`vite-plugin-pwa` | 脚本本身是本地文件；入口页仍需联网，离线冷启动不作为目标 |
-| U10 | 删除登录表单、cookie jar、访问令牌引导页、家庭代理、WAF 验证 | 用户在 S1 原生页登录；S1 会话过期时回原生页重登 |
-| U11 | 不提前做「PWA 与油猴双构建」抽象 | 除非之后确实要同时维护两个分发形态 |
+| U10 | 删除登录表单、cookie jar、访问令牌引导页、家庭代理与服务端 WAF 桥；**客户端保留轻量 WAF 检测** | 每个设备用各自真实浏览器登录与过滑块；命中 WAF 时引导回原页面验证 |
+| U11 | 不提前做「PWA 与油猴双构建」长期抽象 | 验证期间在 `feat/userscript` 分支独立构建，验收后统一切换 |
 | U12 | 接受一次性的本地状态重置 | origin 从 Worker 域名变为 `stage1st.com`；远端历史保留 |
 
 ## 3. 目标架构
@@ -92,26 +92,26 @@ Worker **不再访问 S1**：没有代理、没有 cookie、没有探针、没�
 ### 5.1 宿主与路由
 
 - 入口：`@match https://stage1st.com/2b/*`，检测启动标记（建议 `?s1r=1` 或 `#s1r`）。
-- 可选优化：在 `document-start` 调用 `window.stop()`，避免先下载一遍 S1 页面；v1 可以先不做，先保证稳定。
-- 接管后清空原页面 `body` 子节点，避免双份 DOM 占内存；保留一个「退出到 S1 原页面」入口。
-- Shadow DOM 适配点（约 5 处）：
-  - `ThreadPane.focusPid`：`document.getElementById` → `shadowRoot.getElementById`。
-  - `Dialog` / `ImageLightbox` 的 portal 容器：`document.body` → shadow root。
-  - `usePrefs` 设置 CSS 变量：`documentElement` → host。
+- **WAF 守卫**：在 `DOMContentLoaded`（或检测到正文可用）时先判断当前页是否为阿里云 ESA 滑块页（`aliyunCaptcha` + `renderData`/`requestInfo`）。命中滑块时直接放行，不接管、不 `window.stop()`；用户滑完自动回到同一 URL 后再接管。
+- **轻 DOM 接管**（替代 Shadow DOM）：移除 S1 `<head>` 中的 `<link rel="stylesheet">` 与 `<style>`，补齐 `<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, viewport-fit=cover, interactive-widget=resizes-content">`，清空原页面 `body` 并挂载 `#root` 与打包后的 `<style>`。
+  - 好处：Tailwind v4 的 `@property`、`:root`、`rem`、`<dialog>` portal、`ThreadPane` 的 `getElementById`、`keyboard.ts` 的 `dialog[open]` / `isEditableTarget` 全部无需特殊适配。
+  - 提供「退出到 S1 原页面」入口：去掉启动标记并刷新回到原站。
 - 路由：TanStack Router 使用 memory history；刷新后用 `sessionStorage` 恢复最后的 `/f/...` 或 `/t/...`。
 - 放弃 URL 深链分享；需要时提供「复制 S1 原帖链接」。
 
-### 5.2 传输层
+### 5.2 传输层与双端 UA 策略
 
-把 `src/lib/proxy.ts` 替换为同源 `fetch`：
+把 `src/lib/proxy.ts` 替换为本地传输层：
 
 | 现状 | 油猴 |
 |---|---|
-| `/api/proxy?u=...`，worker 固定 UA、3xx→JSON、回传 `X-S1-Set-Cookie` | `fetch(url, { credentials: 'same-origin' })`，浏览器自动带 cookie、自动跟随重定向 |
-| 最多 5 跳手动跟随 | 浏览器跟随；最终地址用 `response.url` |
-| `findpost` 靠 worker 返回 `Location` | 跟随重定向后从 `response.url` 取 `page=N`；`pid` 调用方已知，`parseLocatedUrl` 的 fallback 可直接用 |
-| `proxyJson` 处理信封 | 直接 `response.json()` |
-| 固定 iPhone UA | iOS Safari 本身就是 iPhone UA；桌面 Safari 依赖 `mobile=2`，需验证 |
+| `/api/proxy?u=...`，worker 固定 UA、3xx→JSON、回传 `X-S1-Set-Cookie` | **iOS Safari（已是手机 UA）**：同源 `fetch(url, { credentials: 'same-origin' })`；<br>**桌面 Firefox/Chrome（Tampermonkey）**：`GM.xmlHttpRequest` 覆盖 `User-Agent` 为 `MOBILE_UA`（浏览器自动带同源 S1 cookie 与 WAF clearance） |
+| 最多 5 跳手动跟随 | 浏览器 / `GM.xmlHttpRequest` 自动跟随；最终地址用 `response.url` / `finalUrl` |
+| `findpost` 靠 worker 返回 `Location` | 跟随重定向后从最终地址取 `page=N`；`pid` 调用方已知，`parseLocatedUrl` 的 fallback 可直接用 |
+| `proxyJson` 处理信封 | 直接解析 JSON |
+| 服务端 WAF 拦截 | 客户端传输层保留轻量 `isWafChallenge` / `isWafChallengeHtml` 检测，命中时提示「回到 S1 原页面完成人机验证」 |
+
+说明：已在 `home-proxy.md §7` 实测确认两件事——(1) S1 的 `mobile=2` 压不过桌面 UA，桌面 UA 会被 302 到 `mobile=no` 返回桌面 HTML；(2) 阿里云 ESA 的 clearance **不绑定 UA**，桌面浏览器原生完成滑块后，带手机 UA 的请求可直接通过并拿到手机版模板。
 
 受影响调用方（共 6 个）：`queries.ts`、`PostCard.tsx`、`session.ts`、`locate.ts`、`ratings.ts`、`authorStats.ts`。
 
@@ -192,10 +192,12 @@ CORS：
 // @version      0.1.0
 // @match        https://stage1st.com/2b/*
 // @match        https://stage1st.com/2b
-// @run-at       document-start
+// @run-at       document-end
 // @inject-into  content
 // @grant        GM.getValue
 // @grant        GM.setValue
+// @grant        GM.xmlHttpRequest
+// @connect      stage1st.com
 // @noframes
 // ==/UserScript==
 ```
@@ -271,16 +273,17 @@ CORS：
 
 ## 9. Spike 验收清单（迁移前必须通过）
 
-1. `@match https://stage1st.com/2b/*` + `@run-at document-start` + `@inject-into content` 能在 iOS Safari 注入，overlay + Shadow DOM 正常渲染 React。
-2. 同源 `fetch('https://stage1st.com/2b/forum.php?...&mobile=2')` 能拿到登录态 HTML，`parsePage` / `parseThreadPage` 正常。
-3. `fetch` 一次 `mod=redirect&goto=findpost`，`response.url` 里能取到 `page=N`。
-4. `GM.setValue/getValue` 存同步令牌；从 `stage1st.com` 跨域 PUT 一次 `/api/history/<tid>`，CORS + D1 往返成功。
-5. 直接 `<img src>` 加载站内图、`static.stage1st.com` 图、外站图，无防盗链/Referer 问题。
-6. 真机长帖滚动、手势返回、`<dialog>`、安全区、内存表现可接受。
+测试脚本见 `scripts/spike.user.js`（访问 `https://stage1st.com/2b/?s1r_spike=1` 触发）。
 
-若 2 失败：检查是否必须用 `GM.xmlHttpRequest` 或自定义域名。
-若 4 失败：检查 CORS/preflight；必要时 history 改走 `GM.xmlHttpRequest`（会失去 `keepalive`，靠 outbox 补偿）。
-若 1 失败：评估是否退回 PWA。
+1. **WAF 放行与接管**：入口命中 S1 滑块页时脚本自动放行；完成滑块回到 `?s1r_spike=1` 后能正常接管页面并渲染验证面板。
+2. **iOS Safari 同源 `fetch`**：`fetch('https://stage1st.com/2b/forum.php?mobile=2', { credentials: 'same-origin' })` 拿到手机版 HTML（含 `pg_index` / `.forumlist`）且能读出登录态 `discuz_uid`。
+3. **桌面 Firefox/Chrome `GM.xmlHttpRequest` 改 UA**：携带 `User-Agent: MOBILE_UA` 请求 `forum.php?mobile=2`，确认不会被 302 到 `mobile=no`，返回手机版 HTML 且带登录态 `discuz_uid`。
+4. **`findpost` 定位**：请求一次 `mod=redirect&goto=findpost`，从最终地址（`response.url` / `finalUrl`）能取到 `page=N`。
+5. **GM 存储 + 跨域历史往返**：`GM.setValue/getValue` 读写同步令牌；从 `stage1st.com` 跨域请求 Worker `/api/health`、`GET /api/history?limit=1`（以及可选的测试项 `PUT (keepalive: true)` + `DELETE`），CORS 与 D1 往返成功。
+6. **图片直连**：直接 `<img src>` 加载站内图、`static.stage1st.com` 图、外站图，无防盗链/Referer 问题。
+
+若 3 失败（桌面 `GM.xmlHttpRequest` 无法覆盖 UA 或被 WAF 拒绝）：再评估桌面端替代方案（例如桌面解析器或 Tampermonkey 高级请求模式）。
+若 5 失败：检查 Worker CORS 预检与响应头；必要时历史请求改走 `GM.xmlHttpRequest`（失去 `keepalive`，靠 outbox 补偿）。
 
 ## 10. 迁移顺序（若实施）
 

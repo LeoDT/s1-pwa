@@ -1,6 +1,6 @@
-import { handleApi } from '../core/index'
+import { handleApi, isCorsPath } from '../core/index'
 import type { CoreEnv } from '../core/env'
-import { fail, json } from '../core/http'
+import { applyCors, fail, json } from '../core/http'
 import { D1ProgressStore, missingTableHint, type D1Database } from './store'
 
 interface AssetsBinding {
@@ -22,11 +22,11 @@ export default {
       } catch (error) {
         const hint = missingTableHint(error)
         console.error('api_error', error instanceof Error ? error.message : String(error))
-        if (hint) return fail(500, 'db_not_migrated', hint)
-        return json(
-          { ok: false, code: 'internal_error', message: '服务器内部错误' },
-          { status: 500 },
-        )
+        const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname
+        const errorResponse = hint
+          ? fail(500, 'db_not_migrated', hint)
+          : json({ ok: false, code: 'internal_error', message: '服务器内部错误' }, { status: 500 })
+        return isCorsPath(normalized) ? applyCors(errorResponse, request) : errorResponse
       }
     }
 

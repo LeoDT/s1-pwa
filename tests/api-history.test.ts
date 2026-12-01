@@ -113,3 +113,91 @@ describe('history API', () => {
     expect((await api('/api/nope')).status).toBe(404)
   })
 })
+
+describe('history API CORS', () => {
+  const S1_ORIGIN = 'https://stage1st.com'
+
+  function call(path: string, init: RequestInit = {}, token = 'secret-token') {
+    const store = new MemoryStore()
+    return handleApi(new Request(`http://local.test${path}`, init), {
+      env: { HISTORY_SECRET: SECRET, ACCESS_TOKEN: token },
+      store,
+    })
+  }
+
+  it('answers OPTIONS preflight for stage1st.com on history endpoints', async () => {
+    const response = await call('/api/history/42', {
+      method: 'OPTIONS',
+      headers: {
+        origin: S1_ORIGIN,
+        'access-control-request-method': 'PUT',
+        'access-control-request-headers': 'x-app-token, x-s1-uid, x-reading-schema, content-type',
+      },
+    })
+    expect(response.status).toBe(204)
+    expect(response.headers.get('access-control-allow-origin')).toBe(S1_ORIGIN)
+    expect(response.headers.get('access-control-allow-methods')).toBe('PUT, DELETE, OPTIONS')
+    expect(response.headers.get('access-control-allow-headers')).toContain('x-s1-uid')
+    expect(response.headers.get('access-control-max-age')).toBe('86400')
+    expect(response.headers.get('access-control-allow-credentials')).toBeNull()
+    expect(response.headers.get('vary')).toContain('Origin')
+  })
+
+  it('rejects preflight for unknown origins, disallowed headers, or unsupported methods', async () => {
+    const badOrigin = await call('/api/history', {
+      method: 'OPTIONS',
+      headers: { origin: 'https://evil.example', 'access-control-request-method': 'GET' },
+    })
+    expect(badOrigin.status).toBe(403)
+    expect(badOrigin.headers.get('access-control-allow-origin')).toBeNull()
+
+    const badHeader = await call('/api/history', {
+      method: 'OPTIONS',
+      headers: {
+        origin: S1_ORIGIN,
+        'access-control-request-method': 'GET',
+        'access-control-request-headers': 'x-s1-cookie',
+      },
+    })
+    expect(badHeader.status).toBe(403)
+
+    const badMethod = await call('/api/history', {
+      method: 'OPTIONS',
+      headers: { origin: S1_ORIGIN, 'access-control-request-method': 'POST' },
+    })
+    expect(badMethod.status).toBe(403)
+  })
+
+  it('attaches CORS headers on allowed responses including 401 and keeps same-origin PWA working', async () => {
+    const health = await call('/api/health', { headers: { origin: S1_ORIGIN } })
+    expect(health.status).toBe(200)
+    expect(health.headers.get('access-control-allow-origin')).toBe(S1_ORIGIN)
+    expect(health.headers.get('vary')).toContain('Origin')
+
+    const denied = await call('/api/history', { headers: { origin: S1_ORIGIN } })
+    expect(denied.status).toBe(401)
+    expect(denied.headers.get('access-control-allow-origin')).toBe(S1_ORIGIN)
+
+    const pwaPut = await call('/api/history/42', {
+      ...jsonInit(validBody),
+      headers: {
+        origin: 'https://s1-pwa.leodt2.workers.dev',
+        'content-type': 'application/json',
+        'x-app-token': 'secret-token',
+        'x-s1-uid': '9',
+        'x-reading-schema': '2',
+      },
+    })
+    expect(pwaPut.status).toBe(200)
+    expect(pwaPut.headers.get('access-control-allow-origin')).toBeNull()
+  })
+
+  it('does not expose CORS on proxy endpoints', async () => {
+    const preflight = await call('/api/proxy', {
+      method: 'OPTIONS',
+      headers: { origin: S1_ORIGIN, 'access-control-request-method': 'GET' },
+    })
+    expect(preflight.status).toBe(405)
+    expect(preflight.headers.get('access-control-allow-origin')).toBeNull()
+  })
+})
