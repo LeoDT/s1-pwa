@@ -1,6 +1,7 @@
 import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import { transformSync } from 'esbuild'
 import path from 'node:path'
 import pkg from './package.json' with { type: 'json' }
 
@@ -32,10 +33,22 @@ function userscriptBanner(): Plugin {
     generateBundle(_options, bundle) {
       for (const output of Object.values(bundle)) {
         if (output.type === 'chunk' && output.fileName.endsWith('.user.js')) {
+          // 用 esbuild 压缩并转纯 ASCII，避免 Vite 8 OXC 把字符串改成反引号模板字面量
+          // 进而产生大量 $` / $& 序列（会破坏部分脚本管理器的模板/replace 注入包装）。
+          const minified = transformSync(output.code, {
+            minify: true,
+            charset: 'ascii',
+            target: 'es2022',
+          }).code
+          const safeCode = minified
+            .replace(/"\\\\\$&"/g, '"\\\\\\x24&"')
+            .replace(/"\$&\//g, '"\\x24&/')
+            .replace(/\$&&/g, '$ &&')
+
           output.code = [
             USERSCRIPT_HEADER,
             ';try {',
-            output.code,
+            safeCode,
             '} catch (err) {',
             '  try {',
             '    var b = document.createElement("pre");',
@@ -72,6 +85,7 @@ export default defineConfig(({ mode }) => ({
   },
   build: {
     target: 'es2022',
+    minify: false,
     sourcemap: false,
     cssCodeSplit: false,
     lib: {
