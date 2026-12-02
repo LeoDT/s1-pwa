@@ -3,6 +3,8 @@ import { Dialog } from '@/components/Dialog'
 import { errorMessage } from '@/lib/errors'
 import { fetchAuthorStats, type AuthorStats } from '@/lib/authorStats'
 import { useDeferredLoading } from '@/lib/useDeferredLoading'
+import { isVerificationRequired } from '@/lib/waf'
+import { reloadForVerification } from '@/userscript/host'
 
 interface AuthorDialogProps {
   uid: number
@@ -17,7 +19,7 @@ export function AuthorDialog({ uid, fallbackName, onClose }: AuthorDialogProps) 
     queryFn: () => fetchAuthorStats(uid),
     staleTime: 30 * 60 * 1000,
     gcTime: 60 * 60 * 1000,
-    retry: 1,
+    retry: (failureCount, error) => !isVerificationRequired(error) && failureCount < 1,
   })
   const pending = useDeferredLoading(query.isPending)
 
@@ -28,13 +30,23 @@ export function AuthorDialog({ uid, fallbackName, onClose }: AuthorDialogProps) 
       {query.isError ? (
         <div className="space-y-3">
           <p className="text-ui text-danger">{errorMessage(query.error)}</p>
-          <button
-            type="button"
-            onClick={() => void query.refetch()}
-            className="rounded-md border border-line px-3 py-1.5 text-ui text-text transition-colors duration-[var(--motion-press)] hover:bg-panel-light active:bg-panel-light"
-          >
-            重试
-          </button>
+          {isVerificationRequired(query.error) ? (
+            <button
+              type="button"
+              onClick={reloadForVerification}
+              className="rounded-md bg-accent-strong px-3 py-1.5 text-ui font-medium text-on-accent active:opacity-90"
+            >
+              刷新并完成人机验证
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void query.refetch()}
+              className="rounded-md border border-line px-3 py-1.5 text-ui text-text transition-colors duration-[var(--motion-press)] hover:bg-panel-light active:bg-panel-light"
+            >
+              重试
+            </button>
+          )}
         </div>
       ) : null}
 

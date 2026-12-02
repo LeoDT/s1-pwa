@@ -1,14 +1,13 @@
 import { useContext, useEffect, useRef, useState } from 'react'
 import { Image as ImageIcon, ImageOff } from 'lucide-react'
 import { openLightbox } from '@/lib/lightbox'
-import { isS1Image, loadImage } from '@/lib/imageStore'
 import { imageDimensionsGeneration, saveImageDimensions, type ImageDimensions } from '@/lib/imageDimensions'
 import { ImageDimensionsContext } from '@/lib/useImageDimensions'
 import { usePrefs } from '@/lib/usePrefs'
 import { cn } from '@/lib/utils'
 
 type Status = 'idle' | 'loading' | 'ready' | 'error'
-type State = { src: string; status: Status; url?: string; dimensions?: ImageDimensions; generation?: number }
+type State = { src: string; status: Status; dimensions?: ImageDimensions; generation?: number; attempt: number }
 
 interface ProxyImageProps {
   src: string
@@ -22,13 +21,12 @@ export function ProxyImage({ src, alt = '', className, inline = false }: ProxyIm
   const containerRef = useRef<HTMLSpanElement>(null)
   const cachedDimensions = useContext(ImageDimensionsContext)
   const { dataSaver } = usePrefs()
-  const [state, setState] = useState<State>({ src, status: 'idle' })
+  const [state, setState] = useState<State>({ src, status: 'idle', attempt: 0 })
   // 在 render 阶段同步重置，避免 A→B→A 时复活 A 的旧状态。
-  if (state.src !== src) setState({ src, status: 'idle' })
-  const current: State = state.src === src ? state : { src, status: 'idle' }
+  if (state.src !== src) setState({ src, status: 'idle', attempt: 0 })
+  const current: State = state.src === src ? state : { src, status: 'idle', attempt: 0 }
   const dimensions = current.dimensions ?? cachedDimensions.get(src)
   const reserved = !inline && dimensions !== undefined
-  const trusted = isS1Image(src)
 
   useEffect(() => {
     const element = containerRef.current
@@ -38,7 +36,7 @@ export function ProxyImage({ src, alt = '', className, inline = false }: ProxyIm
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) {
-          setState({ src, status: 'loading', generation: imageDimensionsGeneration() })
+          setState({ src, status: 'loading', generation: imageDimensionsGeneration(), attempt: 0 })
           observer.disconnect()
         }
       },
@@ -48,58 +46,56 @@ export function ProxyImage({ src, alt = '', className, inline = false }: ProxyIm
     return () => observer.disconnect()
   }, [src, current.status, dataSaver, inline])
 
-  useEffect(() => {
-    if (!trusted || current.status !== 'loading' || current.url) return
-    let alive = true
-    loadImage(src).then(
-      (url) => { if (alive) setState((previous) => ({ ...previous, url })) },
-      () => { if (alive) setState({ src, status: 'error' }) },
-    )
-    return () => { alive = false }
-  }, [src, trusted, current.status, current.url])
-
   const openViewer = (event: React.SyntheticEvent) => {
     if (current.status !== 'ready') return
     event.preventDefault()
     event.stopPropagation()
-    openLightbox(trusted ? current.url! : src, alt)
+    openLightbox(src, alt)
   }
 
   const reveal = (event: React.SyntheticEvent) => {
     event.preventDefault()
     event.stopPropagation()
     setState((previous) => ({
-      src, status: 'loading', generation: imageDimensionsGeneration(),
+      src,
+      status: 'loading',
+      generation: imageDimensionsGeneration(),
       dimensions: previous.src === src ? previous.dimensions : undefined,
+      attempt: previous.src === src ? previous.attempt + 1 : 0,
     }))
   }
 
   const loaded = (event: React.SyntheticEvent<HTMLImageElement>) => {
     const { naturalWidth: width, naturalHeight: height } = event.currentTarget
     const measured = width > 0 && height > 0 ? { width, height } : undefined
-    setState((previous) => previous.src === src
+    setState((previous) => (previous.src === src
       ? { ...previous, status: 'ready', dimensions: measured }
-      : previous)
+      : previous))
     if (!inline && measured) void saveImageDimensions(src, measured, current.generation).catch(() => undefined)
   }
 
-  const image = (current.status === 'loading' || current.status === 'ready') &&
-    (!trusted || current.url) ? (
-      <img
-        key={src}
-        src={trusted ? current.url : src}
-        alt={alt}
-        width={inline ? 24 : dimensions?.width}
-        height={inline ? 24 : dimensions?.height}
-        className={cn(
-          inline ? 'inline size-6 align-middle' : 'block h-auto max-w-full rounded-sm',
-          reserved && 'absolute inset-0 w-full',
-          current.status !== 'ready' && 'absolute opacity-0',
-        )}
-        onLoad={loaded}
-        onError={() => setState((previous) => previous.src === src ? { src, status: 'error', dimensions: previous.dimensions } : previous)}
-      />
-    ) : null
+  const image = current.status === 'loading' || current.status === 'ready' ? (
+    <img
+      key={`${src}#${current.attempt}`}
+      src={src}
+      alt={alt}
+      width={inline ? 24 : dimensions?.width}
+      height={inline ? 24 : dimensions?.height}
+      className={cn(
+        inline ? 'inline size-6 align-middle' : 'block h-auto max-w-full rounded-sm',
+        reserved && 'absolute inset-0 w-full',
+        current.status !== 'ready' && 'absolute opacity-0',
+      )}
+      onLoad={loaded}
+      onError={() =>
+        setState((previous) =>
+          previous.src === src
+            ? { src, status: 'error', dimensions: previous.dimensions, attempt: previous.attempt }
+            : previous,
+        )
+      }
+    />
+  ) : null
 
   if (inline) {
     return (

@@ -1,8 +1,9 @@
 /**
- * 楼层定位：goto=findpost 的上游 3xx 里带着目标页与 #pid。
- * 见 docs/architecture.md §3.4；结果按 (tid,pid) 缓存在会话内。
+ * 楼层定位：请求 goto=findpost 跟随重定向，优先从最终地址提取 page 与 #pid，
+ * 若宿主环境未暴露重定向后的查询串，则回退解析落地页的分页信息。
  */
-import { proxyRedirect, upstreamUrl } from './proxy'
+import { parsePage, parsePageInfo } from './parser/dom'
+import { proxyFetch, upstreamUrl } from './proxy'
 
 export interface LocatedPost {
   page: number
@@ -36,9 +37,16 @@ export function parseLocatedUrl(target: string, fallbackPid: number): LocatedPos
 }
 
 async function resolveLocate(tid: number, pid: number): Promise<LocatedPost | null> {
-  const redirect = await proxyRedirect(
+  const result = await proxyFetch(
     upstreamUrl('forum.php', { mod: 'redirect', goto: 'findpost', ptid: tid, pid, mobile: 2 }),
   )
-  if (!redirect) return null
-  return parseLocatedUrl(redirect.url, pid)
+  const landed = new URL(result.url)
+  const hasExplicitPage = landed.searchParams.has('page')
+  const fromUrl = parseLocatedUrl(result.url, pid)
+  if (hasExplicitPage) return fromUrl
+
+  const parsed = parsePage(result.html, result.url)
+  if (parsed.kind === 'message') return null
+  const pageInfo = parsePageInfo(parsed, fromUrl.page)
+  return { page: pageInfo.page, pid: fromUrl.pid }
 }

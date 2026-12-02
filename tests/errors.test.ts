@@ -6,21 +6,13 @@ import { ParseError } from '@/lib/parser/errors'
 describe('错误文案映射', () => {
   it('服务端错误码有统一中文文案', () => {
     expect(errorMessage(new ApiError('bad_request', 'x', 400))).toBe('请求参数不正确')
-    expect(errorMessage(new ApiError('blocked_address', 'x', 400))).toBe('代理不允许该地址')
-    expect(errorMessage(new ApiError('not_image', 'x', 415))).toBe('该地址不是图片')
-    expect(errorMessage(new ApiError('too_large', 'x', 413))).toBe('内容过大')
     expect(errorMessage(new ApiError('too_many_redirects', 'x', 502))).toBe('重定向次数过多')
-    expect(errorMessage(new ApiError('bad_response', 'x', 502))).toBe('代理返回了无法识别的内容')
+    expect(errorMessage(new ApiError('bad_response', 'x', 502))).toBe('服务端返回了无法识别的内容')
     expect(errorMessage(new ApiError('method_not_allowed', 'x', 405))).toBe('请求方法不受支持')
     expect(errorMessage(new ApiError('not_found', 'x', 404))).toBe('接口不存在')
+    expect(errorMessage(new ApiError('token_required', 'x', 401))).toBe('请先在设置中填写同步令牌')
     expect(errorMessage(new ApiError('upstream_verification_required', 'S1 要求人机验证', 502))).toBe(
-      'S1 要求人机验证，请完成验证后重试',
-    )
-    expect(errorMessage(new ApiError('home_proxy_required', 'x', 503))).toBe(
-      'S1 要求人机验证，请先配置并启用家庭代理',
-    )
-    expect(errorMessage(new ApiError('verification_fingerprint_mismatch', 'x', 502))).toContain(
-      '浏览器指纹',
+      'S1 要求人机验证，请前往原页面完成验证后返回',
     )
   })
 

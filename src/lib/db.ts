@@ -7,11 +7,9 @@ const DB_VERSION = 2
 
 export const STORE_NAMES = [
   'kv',
-  'jar',
   'progress',
   'outbox',
   'boards',
-  'imgMeta',
   'meta',
 ] as const
 

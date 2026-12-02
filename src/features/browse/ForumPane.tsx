@@ -15,6 +15,8 @@ import { getNewReplies, getProgress, recordThreadOpened } from '@/lib/progress'
 import { useDeferredLoading } from '@/lib/useDeferredLoading'
 import { useSession } from '@/features/auth/useSession'
 import { useListRefresh } from '@/lib/useListRefresh'
+import { isVerificationRequired } from '@/lib/waf'
+import { reloadForVerification } from '@/userscript/host'
 
 interface ForumPaneProps {
   fid: number
@@ -191,7 +193,20 @@ export function ForumPane({ fid, activeTid, visible = true }: ForumPaneProps) {
         {deferredPending ? <ListSkeleton /> : null}
 
         {refreshError ? (
-          <p className="px-4 py-2 text-meta text-danger">刷新失败：{errorMessage(refreshError)}</p>
+          isVerificationRequired(refreshError) ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-panel-light/60 px-4 py-2 text-meta">
+              <span className="text-danger">{errorMessage(refreshError)}</span>
+              <button
+                type="button"
+                onClick={reloadForVerification}
+                className="shrink-0 rounded-md bg-accent-strong px-2.5 py-1 text-meta font-medium text-on-accent active:opacity-90"
+              >
+                刷新并完成人机验证
+              </button>
+            </div>
+          ) : (
+            <p className="px-4 py-2 text-meta text-danger">刷新失败：{errorMessage(refreshError)}</p>
+          )
         ) : null}
 
         {forum.isError ? (
@@ -223,16 +238,26 @@ export function ForumPane({ fid, activeTid, visible = true }: ForumPaneProps) {
 
             <div ref={sentinelRef} className="py-4 text-center text-meta text-muted">
               {forum.isFetchNextPageError ? (
-                <button
-                  type="button"
-                  disabled={refreshing}
-                  onClick={() => {
-                    if (!isBusy()) void forum.fetchNextPage()
-                  }}
-                  className="text-ui text-link underline decoration-line underline-offset-2"
-                >
-                  第 {loaded + 1} 页加载失败，点击重试
-                </button>
+                isVerificationRequired(forum.error) ? (
+                  <button
+                    type="button"
+                    onClick={reloadForVerification}
+                    className="text-ui text-link underline decoration-line underline-offset-2"
+                  >
+                    需要人机验证，点击刷新页面
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={refreshing}
+                    onClick={() => {
+                      if (!isBusy()) void forum.fetchNextPage()
+                    }}
+                    className="text-ui text-link underline decoration-line underline-offset-2"
+                  >
+                    第 {loaded + 1} 页加载失败，点击重试
+                  </button>
+                )
               ) : deferredNextPage ? (
                 '加载中…'
               ) : forum.hasNextPage ? (

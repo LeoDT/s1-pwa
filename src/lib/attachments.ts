@@ -1,41 +1,24 @@
 /**
- * 附件下载：经 /api/file 取回 blob 再触发浏览器下载，避免直连上游掉登录态。
- * 见 docs/architecture.md §3.5、docs/data-model.md §4.5。
+ * 附件下载：同源 fetch 取回 blob 再触发浏览器下载，自动携带浏览器登录态。
  */
-import { ApiError, getAppToken } from './api'
-import { cookieHeader } from './cookieJar'
-import { captureContentRoute, routedContentFetch } from './contentProxy'
-
-interface ErrorBody {
-  code?: string
-  message?: string
-}
+import { ApiError } from './api'
+import { isWafHeader, WAF_VERIFICATION_REQUIRED } from './waf'
+import { clearWafReloadGuard, tryAutoReloadForWaf } from '@/userscript/host'
 
 export async function downloadAttachment(url: string, fallbackName: string): Promise<void> {
-  const headers = new Headers()
-  const token = await getAppToken()
-  if (token) headers.set('x-app-token', token)
+  const response = await fetch(url, { credentials: 'same-origin', redirect: 'follow' })
 
-  const cookie = await cookieHeader()
-  if (cookie) headers.set('x-s1-cookie', cookie)
-
-  const route = await captureContentRoute()
-  const response = await routedContentFetch('/api/file', `?u=${encodeURIComponent(url)}`, { headers }, route)
-
-  if (!response.ok) {
-    let body: ErrorBody | null = null
-    try {
-      body = (await response.json()) as ErrorBody
-    } catch {
-      // 非 JSON 错误体，用状态码兜底
-    }
-    throw new ApiError(
-      body?.code ?? `http_${response.status}`,
-      body?.message ?? `附件下载失败（${response.status}）`,
-      response.status,
-    )
+  if (isWafHeader(response.headers.get('x-tengine-error'))) {
+    await response.body?.cancel().catch(() => undefined)
+    await tryAutoReloadForWaf()
+    throw new ApiError(WAF_VERIFICATION_REQUIRED, 'S1 要求人机验证，请前往原页面完成验证后返回', 502)
   }
 
+  if (!response.ok) {
+    throw new ApiError(`http_${response.status}`, `附件下载失败（${response.status}）`, response.status)
+  }
+
+  clearWafReloadGuard()
   const blob = await response.blob()
   const filename = filenameFromDisposition(response.headers.get('content-disposition')) ?? fallbackName
   saveBlob(blob, filename)

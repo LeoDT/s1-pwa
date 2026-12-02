@@ -43,7 +43,7 @@ vi.mock('@/features/browse/useThreadReadState', () => ({ useThreadReadState: () 
 vi.mock('@/lib/attachments', () => ({ downloadAttachment: vi.fn() }))
 vi.mock('@/lib/locate', () => ({ locatePid: async () => null }))
 
-import { router as appRouter } from '@/app/router'
+import { routeTree } from '@/app/router'
 
 const forumHtml = readFileSync(path.resolve(import.meta.dirname, 'fixtures/forumdisplay-fid6-p1.html'), 'utf8')
 const threadHtml = readFileSync(path.resolve(import.meta.dirname, 'fixtures/viewthread-1826103-p1.html'), 'utf8')
@@ -69,7 +69,7 @@ describe('browse navigation integration', () => {
   let client: QueryClient
   let router: ReturnType<typeof createRouter>
   const mount = async (url: string) => {
-    router = createRouter({ routeTree: appRouter.options.routeTree, history: createMemoryHistory({ initialEntries: [url] }), defaultPreload: 'intent' })
+    router = createRouter({ routeTree, history: createMemoryHistory({ initialEntries: [url] }), defaultPreload: 'intent' })
     await router.load()
     act(() => root.render(createElement(QueryClientProvider, { client }, createElement(RouterProvider, { router }))))
   }
