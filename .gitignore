@@ -1,6 +1,5 @@
 node_modules/
 dist/
-dist-proxy/
 .wrangler/
 .dev.vars
 *.local

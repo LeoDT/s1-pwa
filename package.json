@@ -5,16 +5,14 @@
   "type": "module",
   "packageManager": "pnpm@11.18.0",
   "scripts": {
-    "dev": "mkdir -p dist && concurrently -k -n web,api -c cyan,magenta \"vite\" \"wrangler dev --port 8787\"",
+    "dev": "concurrently -k -n web,api -c cyan,magenta \"vite\" \"wrangler dev --port 8787\"",
     "dev:web": "vite",
     "dev:api": "wrangler dev --port 8787",
     "build": "vite build",
-    "package:proxy": "node scripts/package-proxy.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "db:local": "wrangler d1 migrations apply s1-progress --local",
     "fixtures": "node scripts/fetch-fixtures.mjs",
-    "smoke": "node scripts/smoke-e2e.mjs",
     "preflight": "node scripts/preflight.mjs",
     "deploy": "pnpm build && pnpm preflight && wrangler deploy"
   },
@@ -38,11 +36,9 @@
     "esbuild": "^0.28.2",
     "fake-indexeddb": "^6.2.6",
     "jsdom": "^30.1.3",
-    "puppeteer-core": "^25.16.0",
     "tailwindcss": "^4.3.3",
     "typescript": "~5.9.3",
     "vite": "^8.3.5",
-    "vite-plugin-pwa": "^2.0.0",
     "vitest": "^5.0.5",
     "wrangler": "^4.152.0"
   }

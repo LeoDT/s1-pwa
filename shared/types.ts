@@ -140,18 +140,8 @@ export interface ProgressRow {
 
 export type ProgressIndexRow = Pick<ProgressRow, 'tid' | 'openedAt' | 'read'>
 
-export interface AppConfig {
-  authRequired: boolean
-  version: string
-}
-
 export interface ApiErrorBody {
   ok: false
   code: string
   message: string
-}
-
-export interface Ok<T> {
-  ok: true
-  data: T
 }

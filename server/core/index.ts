@@ -1,11 +1,7 @@
 import pkg from '../../package.json'
-import type { AppConfig } from '../../shared/types'
 import type { CoreDeps } from './env'
 import { applyCors, checkAppToken, fail, handleCorsPreflight, json } from './http'
 import { clearHistory, deleteHistory, historyIndex, listHistory, putHistory } from './history'
-import { handleFile } from './file'
-import { handleImage } from './image'
-import { handleProxy } from './proxy'
 import { compileRoutes, type Route } from './route'
 
 export const VERSION: string = pkg.version
@@ -16,38 +12,6 @@ const routes: Route[] = [
     path: '/api/health',
     public: true,
     handler: () => json({ ok: true, version: VERSION }),
-  },
-  {
-    method: 'GET',
-    path: '/api/config',
-    public: true,
-    handler: (_request, deps) => {
-      const config: AppConfig = {
-        authRequired: Boolean(deps.env.ACCESS_TOKEN),
-        version: VERSION,
-      }
-      return json(config)
-    },
-  },
-  {
-    method: 'GET',
-    path: '/api/proxy',
-    handler: (request, deps, url) => handleProxy(request, deps, url),
-  },
-  {
-    method: 'POST',
-    path: '/api/proxy',
-    handler: (request, deps, url) => handleProxy(request, deps, url),
-  },
-  {
-    method: 'GET',
-    path: '/api/img',
-    handler: (request, deps, url) => handleImage(request, deps, url),
-  },
-  {
-    method: 'GET',
-    path: '/api/file',
-    handler: (request, deps, url) => handleFile(request, deps, url),
   },
   {
     method: 'GET',
@@ -78,14 +42,9 @@ const routes: Route[] = [
 
 const routeTable = compileRoutes(routes)
 
-/** 仅健康检查、配置与阅读历史接口开放给油猴跨站调用；代理路由不开放 CORS。 */
+/** 仅健康检查与阅读历史接口开放给油猴跨站调用。 */
 export function isCorsPath(path: string): boolean {
-  return (
-    path === '/api/health' ||
-    path === '/api/config' ||
-    path === '/api/history' ||
-    path.startsWith('/api/history/')
-  )
+  return path === '/api/health' || path === '/api/history' || path.startsWith('/api/history/')
 }
 
 export async function handleApi(request: Request, deps: CoreDeps): Promise<Response> {
@@ -137,7 +96,6 @@ function logged(request: Request, url: URL, response: Response, started: number)
       path: url.pathname,
       method: request.method,
       status: response.status,
-      upstream: response.headers.get('x-upstream-status') ?? undefined,
       error: response.headers.get('x-s1-error') ?? undefined,
       ms: Date.now() - started,
     }),

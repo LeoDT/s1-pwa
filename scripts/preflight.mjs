@@ -61,8 +61,8 @@ for (const file of await walk(path.join(root, 'server/core'))) {
 }
 if (seamClean) ok('server/core 无 Cloudflare / Node 平台耦合')
 
-// —— 构建产物：PWA 壳与迁移文件
-const artifacts = ['dist/index.html', 'dist/sw.js', 'dist/manifest.webmanifest']
+// —— 构建产物：油猴脚本与迁移文件
+const artifacts = ['dist/s1-reader.user.js']
 for (const artifact of artifacts) {
   if (await exists(artifact)) ok(`构建产物存在：${artifact}`)
   else bad(`缺少 ${artifact}，先执行 \`pnpm build\``)

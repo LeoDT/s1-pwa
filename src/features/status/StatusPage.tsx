@@ -1,6 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
 import { CheckCircle2, XCircle } from 'lucide-react'
-import type { AppConfig } from '@shared/types'
 import { apiFetch } from '@/lib/api'
 
 const TOKEN_SWATCHES = [
@@ -24,24 +23,18 @@ export function StatusPage() {
     queryFn: () => apiFetch<{ ok: true; version: string }>('/api/health'),
   })
 
-  const config = useQuery({
-    queryKey: ['config'],
-    queryFn: () => apiFetch<AppConfig>('/api/config'),
-  })
-
   return (
     <div className="space-y-6">
       <section className="space-y-2">
         <h2 className="text-title font-semibold text-heading">运行诊断</h2>
         <p className="text-body leading-relaxed text-text">
-          前端、Worker、代理与浏览链路均可在此自检。
+          用于自检历史同步 Worker 连通性与主题设计令牌。
         </p>
       </section>
 
       <section className="space-y-2">
-        <h3 className="text-ui font-medium text-muted">接口</h3>
+        <h3 className="text-ui font-medium text-muted">同步服务接口</h3>
         <CheckRow label="GET /api/health" state={health} />
-        <CheckRow label="GET /api/config" state={config} />
       </section>
 
       <section className="space-y-2">
@@ -59,10 +52,10 @@ export function StatusPage() {
       </section>
 
       <section className="space-y-1 rounded-md border border-line bg-panel-light p-3 text-ui leading-relaxed text-text">
-        <p className="font-medium text-heading">访问令牌</p>
+        <p className="font-medium text-heading">同步令牌</p>
         <p>
-          部署时用 <code className="rounded bg-canvas px-1">wrangler secret put ACCESS_TOKEN</code> 设置；
-          设置后本页会显示「需要令牌」，M1 会补上填写入口。
+          部署 Worker 时用 <code className="rounded bg-canvas px-1">wrangler secret put ACCESS_TOKEN</code> 设置，
+          并在右上角「设置 → 跨设备历史同步」中填写。
         </p>
       </section>
     </div>

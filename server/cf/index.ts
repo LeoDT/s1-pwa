@@ -3,12 +3,7 @@ import type { CoreEnv } from '../core/env'
 import { applyCors, fail, json } from '../core/http'
 import { D1ProgressStore, missingTableHint, type D1Database } from './store'
 
-interface AssetsBinding {
-  fetch: (request: Request) => Promise<Response>
-}
-
 export interface Env extends CoreEnv {
-  ASSETS: AssetsBinding
   DB: D1Database
 }
 
@@ -30,6 +25,6 @@ export default {
       }
     }
 
-    return env.ASSETS.fetch(request)
+    return fail(404, 'not_found', '未知接口')
   },
 }

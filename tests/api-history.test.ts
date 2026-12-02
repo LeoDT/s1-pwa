@@ -1,13 +1,11 @@
 // @vitest-environment node
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import type { ProgressIndexRow, ProgressRow } from '../shared/types'
 import type { ProgressStore } from '../server/core/store'
 import { handleApi } from '../server/core/index'
 
 const SECRET = 'test-secret'
-const COOKIE = 'B7Y9_2f85_auth=abc'
 const idA = '00000000-0000-4000-8000-000000000001'
-const idB = '00000000-0000-4000-8000-000000000002'
 class MemoryStore implements ProgressStore {
   readonly rows = new Map<string, ProgressRow>()
   lastListArgs: { limit: number; offset: number } | null = null
@@ -32,9 +30,8 @@ class MemoryStore implements ProgressStore {
 }
 function boot() {
   const store = new MemoryStore()
-  const api = (path: string, init: RequestInit & { uid?: string | null; cookie?: string | null } = {}) => {
-    const { cookie = COOKIE, uid = null, ...rest } = init, headers = new Headers(rest.headers)
-    if (cookie !== null) headers.set('x-s1-cookie', cookie)
+  const api = (path: string, init: RequestInit & { uid?: string | null } = {}) => {
+    const { uid = '77', ...rest } = init, headers = new Headers(rest.headers)
     if (uid !== null) headers.set('x-s1-uid', uid)
     if (!headers.has('x-reading-schema')) headers.set('x-reading-schema', '2')
     return handleApi(new Request(`http://local.test${path}`, { ...rest, headers }), { env: { HISTORY_SECRET: SECRET }, store })
@@ -44,8 +41,6 @@ function boot() {
 function jsonInit(body: unknown): RequestInit { return { method: 'PUT', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } } }
 const validBody = { fid: 51, forumName: 'ＰＣ数码', title: '测试帖', metadataVersion: { at: 100, id: idA }, openedAt: 0,
   read: { at: 1792893264123, id: idA, replies: 580 }, position: { at: 1792893264123, id: idA, pid: 43400000, floor: 12, page: 1, totalPages: 15 } }
-beforeEach(() => vi.stubGlobal('fetch', vi.fn(async () => new Response("<script>var discuz_uid = '77';</script>", { status: 200 }))))
-afterEach(() => vi.unstubAllGlobals())
 
 describe('history API', () => {
   it('requires schema 2 on every history endpoint', async () => {
@@ -80,37 +75,29 @@ describe('history API', () => {
     }
     expect(store.rows.size).toBe(0)
   })
-  it('accepts a claimed uid without touching the upstream', async () => {
+  it('isolates history partitions by claimed uid', async () => {
     const { api, store } = boot()
-    expect((await api('/api/history/42', { ...jsonInit(validBody), cookie: null, uid: '9' })).status).toBe(200)
-    const list = await api('/api/history', { cookie: null, uid: '9' })
-    expect(await list.json()).toMatchObject({ items: [{ tid: 42 }] })
-    expect(fetch).not.toHaveBeenCalled()
+    expect((await api('/api/history/42', { ...jsonInit(validBody), uid: '9' })).status).toBe(200)
+    expect(await (await api('/api/history', { uid: '9' })).json()).toMatchObject({ items: [{ tid: 42 }] })
+    expect(await (await api('/api/history', { uid: '10' })).json()).toMatchObject({ items: [] })
     expect(store.rows.size).toBe(1)
-  })
-  it('prefers the claimed uid over the cookie probe partition', async () => {
-    const { api } = boot()
-    const cookie = 'unique-precedence-cookie'
-    expect((await api('/api/history/42', { ...jsonInit(validBody), cookie, uid: '5' })).status).toBe(200)
-    expect(await (await api('/api/history', { cookie, uid: '5' })).json()).toMatchObject({ items: [{ tid: 42 }] })
-    expect(fetch).not.toHaveBeenCalled()
-    expect(await (await api('/api/history', { cookie })).json()).toMatchObject({ items: [] })
-    expect(fetch).toHaveBeenCalledTimes(1)
   })
   it('rejects missing or malformed uid claims', async () => {
     const { api, store } = boot()
     for (const uid of ['0', '-1', 'abc', '1.5', '99999999999999999999', '']) {
-      expect((await api('/api/history', { cookie: null, uid })).status).toBe(401)
+      expect((await api('/api/history', { uid })).status).toBe(401)
     }
-    expect((await api('/api/history', { cookie: null })).status).toBe(401)
+    expect((await api('/api/history', { uid: null })).status).toBe(401)
     expect(store.rows.size).toBe(0)
   })
-  it('retains authentication and route behavior', async () => {
+  it('retains authentication and removed-route 404/405 behavior', async () => {
     const { api } = boot()
-    expect((await api('/api/history', { cookie: null })).status).toBe(401)
+    expect((await api('/api/history', { uid: null })).status).toBe(401)
     expect((await api('/api/history/abc', jsonInit(validBody))).status).toBe(400)
     expect((await api('/api/history', { method: 'POST' })).status).toBe(405)
-    expect((await api('/api/nope')).status).toBe(404)
+    for (const removed of ['/api/proxy', '/api/img', '/api/file', '/api/config', '/api/nope']) {
+      expect((await api(removed)).status).toBe(404)
+    }
   })
 })
 
@@ -168,7 +155,7 @@ describe('history API CORS', () => {
     expect(badMethod.status).toBe(403)
   })
 
-  it('attaches CORS headers on allowed responses including 401 and keeps same-origin PWA working', async () => {
+  it('attaches CORS headers on allowed responses including 401 and omits them for other origins', async () => {
     const health = await call('/api/health', { headers: { origin: S1_ORIGIN } })
     expect(health.status).toBe(200)
     expect(health.headers.get('access-control-allow-origin')).toBe(S1_ORIGIN)
@@ -178,7 +165,7 @@ describe('history API CORS', () => {
     expect(denied.status).toBe(401)
     expect(denied.headers.get('access-control-allow-origin')).toBe(S1_ORIGIN)
 
-    const pwaPut = await call('/api/history/42', {
+    const otherOriginPut = await call('/api/history/42', {
       ...jsonInit(validBody),
       headers: {
         origin: 'https://s1-pwa.leodt2.workers.dev',
@@ -188,16 +175,7 @@ describe('history API CORS', () => {
         'x-reading-schema': '2',
       },
     })
-    expect(pwaPut.status).toBe(200)
-    expect(pwaPut.headers.get('access-control-allow-origin')).toBeNull()
-  })
-
-  it('does not expose CORS on proxy endpoints', async () => {
-    const preflight = await call('/api/proxy', {
-      method: 'OPTIONS',
-      headers: { origin: S1_ORIGIN, 'access-control-request-method': 'GET' },
-    })
-    expect(preflight.status).toBe(405)
-    expect(preflight.headers.get('access-control-allow-origin')).toBeNull()
+    expect(otherOriginPut.status).toBe(200)
+    expect(otherOriginPut.headers.get('access-control-allow-origin')).toBeNull()
   })
 })

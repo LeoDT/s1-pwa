@@ -1,8 +1,6 @@
-# S1 Reader（油猴版 / `feat/userscript`）
+# S1 Reader
 
-Stage1st（Discuz X3.5）只读阅读器：以单文件油猴脚本直接运行在 `https://stage1st.com/2b/*` 上，复用各设备浏览器自身的 S1 登录态与出口 IP，配合 Cloudflare Worker + D1 实现**跨设备阅读历史与续读同步**。
-
-> **当前分支状态（`feat/userscript`）**：油猴客户端与 Worker CORS 已完成并进入双端试用（iOS Safari + `quoid/userscripts`、桌面 Firefox/Chrome + Tampermonkey）。`main` 分支仍保留原 PWA 生产版本；`server/` 旧代理与 `server/node/` 家庭代理将在双端试用确认稳定后于 S5 统一清理。详见 [油猴脚本迁移方案](./docs/userscript-migration.md)。
+Stage1st（Discuz X3.5）只读阅读器：以单文件油猴脚本直接运行在 `https://stage1st.com/2b/*` 上，复用各设备浏览器自身的 S1 登录态与出口 IP，配合轻量 Cloudflare Worker + D1 实现**跨设备阅读历史与续读同步**。
 
 设计文档见 [`docs/`](./docs/)：迁移方案 / 架构 / 设计系统 / 数据模型 / 解析规范 / 导航 / 路线图。
 
@@ -45,16 +43,16 @@ USERSCRIPT_AUTO_VERSION=1
 
 - **直接进入**：收藏并访问 `https://stage1st.com/2b/?s1r=1`（或 `#s1r`）。
 - **从原站进入**：浏览任意 S1 正常页面时，右下角会出现「S1 阅读器」悬浮按钮，点击即可按当前板块/帖子进入阅读器。
-- **登录与人机验证**：直接在 S1 原页面完成登录与阿里云 ESA 滑块验证；遇到滑块页时脚本会自动放行，阅读中途若触发验证，页面会提供一键刷新验证或返回原站入口。
+- **登录与人机验证**：直接在 S1 原页面完成登录与阿里云 ESA 滑块验证；遇到滑块页时脚本自动放行，阅读中途触发 WAF 会自动刷新当前页进入验证（带防循环熔断与原路由恢复）。
 - **跨设备历史同步**：打开右上角「设置 → 跨设备历史同步」，填写部署 Worker 时的 `ACCESS_TOKEN`（存入 GM 存储，清站点数据不丢）与 Worker 地址（默认 `https://s1-pwa.leodt2.workers.dev`），点击「测试同步服务连接」确认即可。
 - **无 Mac 排查**：访问 `https://stage1st.com/2b/?s1r_debug=1` 会在屏幕顶部显示启动诊断信息；任何初始化或运行时异常也会直接弹红框显示堆栈。
 
 ## Worker 跨站历史同步
 
-Worker 的 `/api/health`、`/api/config`、`/api/history*` 已在 `feat/userscript` 分支支持 `Origin: https://stage1st.com` 的 CORS 与 `OPTIONS` 预检（不影响原同源 PWA）：
+Cloudflare Worker 仅提供 `/api/health` 与 `/api/history*`（D1 存储 + `Origin: https://stage1st.com` CORS），不再代理任何 S1 内容、图片或静态资源：
 
 - **本地调试**：运行 `pnpm db:local && pnpm dev:api`，在阅读器设置里将同步服务地址临时改为 `http://127.0.0.1:8787`。
-- **线上部署（试用期不破坏线上 PWA）**：可只把纯 CORS 提交 `fa9c9fe` cherry-pick 到 `main` 后执行 `pnpm deploy`，待 S6 试用结束、S5 清理完成后再整体合入 `main`。
+- **线上部署**：运行 `pnpm deploy`（先执行构建与预检，再通过 Wrangler 发布 Worker）。
 
 ## 环境要求与常用命令
 
@@ -65,6 +63,8 @@ Worker 的 `/api/health`、`/api/config`、`/api/history*` 已在 `feat/userscri
 pnpm typecheck    # tsc --noEmit
 pnpm test         # vitest run（解析器 / 历史 API / CORS / 油猴宿主与传输 / UI 交互）
 pnpm build        # 构建单文件 dist/s1-reader.user.js
+pnpm preflight    # 部署前本地预检
+pnpm deploy       # 构建、预检并部署 Cloudflare Worker
 pnpm dev:api      # 本地起 Cloudflare Worker（http://127.0.0.1:8787）
 pnpm db:local     # 应用本地 D1 迁移
 ```
@@ -74,7 +74,7 @@ pnpm db:local     # 应用本地 D1 迁移
 - S1 登录态完全由浏览器自身管理，脚本不读取、不转发、不存储任何 S1 cookie 或密码。
 - 历史同步接口只接收客户端声明的 `X-S1-Uid` 与同步令牌 `X-App-Token`，Worker 使用 `HISTORY_SECRET` 计算 `HMAC(uid)` 分区存入 D1，不落明文身份。
 - 帖子正文经 DOMPurify 清洗后由 DOM → React 映射渲染，不使用 `innerHTML`。
-- `.dev.vars` 与 `.wrangler/` 均已 gitignore。
+- `.dev.vars`、`.env.local` 与 `.wrangler/` 均已 gitignore。
 
 ## 目录结构
 
@@ -84,14 +84,13 @@ src/
   components/   正文渲染、原生图片、灯箱、分页、状态组件
   features/     auth / browse / history / boards / progress / settings / status
   lib/          api / gm / proxy（双端直连）/ waf / workerOrigin / appToken / session / db / parser / progress
-  userscript/   WAF 启动守卫、入口按钮与轻 DOM 接管
+  userscript/   WAF 启动守卫、自动刷新熔断、入口按钮与轻 DOM 接管
 server/
-  core/         纯 Request→Response（历史、CORS、鉴权、身份；旧代理路由待 S5 清理）
+  core/         纯 Request→Response（健康检查、阅读历史、CORS、鉴权、uid 派生）
   cf/           Cloudflare Worker + D1 适配层
-  node/         旧家庭代理（待 S5 清理）
 shared/         前后端共享类型与进度合并算法
 migrations/     D1 SQL 迁移
-scripts/        spike.user.js（S0 验证脚本）/ fixtures / preflight
+scripts/        fixtures / preflight
 tests/          解析器夹具、API/CORS 与前端单测
 docs/           迁移方案与设计文档
 ```

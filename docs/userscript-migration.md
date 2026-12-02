@@ -1,8 +1,7 @@
-# 油猴脚本迁移方案（进行中：S6 真机试用）
+# 油猴脚本迁移方案（已完成并合入 `main`）
 
-> 状态：**`feat/userscript` 分支已完成 S0–S4，进入双端日常试用（S6）**。生产分支 `main` 仍为 PWA + Worker + D1，验收满意后再执行 S5 服务端清理并合入 `main`。
-> 已落地准备：**U06（客户端 `X-S1-Uid`）已合入 `main`**；Worker CORS（`fa9c9fe`）与完整油猴客户端构建（`dist/s1-reader.user.js`）均已在 `feat/userscript` 分支就绪并通过 Firefox + iOS Safari 实测。
-> 初稿日期：2026-11-29；修订日期：2026-12-01（记录全端油猴、轻 DOM 接管、双端兼容修复与当前进度）。
+> 状态：**已完成 S0–S6 并合入 `main`**。旧 PWA 静态资源、服务端 S1 代理、家庭代理（`server/node/`）与过渡期 cookie 探针已于 S5 全部清理；Worker 现仅保留 `/api/health` 与 `/api/history*`（D1 + CORS）。
+> 初稿日期：2026-11-29；完成日期：2026-12-02。
 
 ## 1. 背景
 
@@ -295,10 +294,8 @@ CORS：
 - **S2** ✅：双端直连传输层（`src/lib/proxy.ts`）、客户端 WAF 识别（`src/lib/waf.ts`）、精简 `session`/`locate`/`attachments`，移除客户端登录表单、cookie jar、家庭代理设置与验证桥接。
 - **S3** ✅：删除 `imageStore`、`ProxyImage` 改为原生 `<img>` 直连、精简 `db.ts` 与设置面板。
 - **S4** ✅：历史接口 `X-S1-Uid` + Worker CORS + GM 存储同步令牌与 Worker 地址 + `keepalive` 兼容回退。
-- **S6** 🔄：**当前阶段**——双端日常试用验证（登录、WAF 恢复、跨设备历史同步、长帖阅读体验）。
-- **S5** ⏳：待 S6 验收满意后执行——删除服务端旧代理路由（`server/core/{proxy,fetchUpstream,image,file,cookies,waf}.ts`）、家庭代理（`server/node/*`）、PWA 静态资产与 `wrangler.jsonc` assets 绑定，清理过渡期 cookie 探针并合入 `main`。
-
-每一步均可回滚：D1 结构不变，`main` 分支生产 PWA 在 S5 合入前完全不受影响。
+- **S6** ✅：双端日常试用验收通过，并补齐命中 WAF 时自动刷新进入验证（带防循环熔断与原路由恢复）。
+- **S5** ✅：已合入 `main` 并清理服务端旧代理路由、家庭代理（`server/node/`）、过渡期 cookie 探针、PWA 静态资产与 `wrangler.jsonc` 的 `assets` / `observability` 配置。
 
 ## 11. 明确不做
 
