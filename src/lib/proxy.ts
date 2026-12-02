@@ -8,6 +8,7 @@
 import { ApiError } from './api'
 import { gmRequest, hasGmXhr, parseRawHeader } from './gm'
 import { isWafChallengeHtml, isWafHeader, WAF_VERIFICATION_REQUIRED } from './waf'
+import { clearWafReloadGuard, tryAutoReloadForWaf } from '@/userscript/host'
 
 export const UPSTREAM_ORIGIN = 'https://stage1st.com'
 export const UPSTREAM_ROOT = `${UPSTREAM_ORIGIN}/2b/`
@@ -44,11 +45,27 @@ function shouldUseGmMobileTransport(): boolean {
   return !isMobileUa() && hasGmXhr()
 }
 
+export interface ProxyFetchOptions {
+  /** 命中 WAF 时是否自动刷新页面进入人机验证；后台静默探测可设为 false */
+  autoReloadOnWaf?: boolean
+}
+
 function wafError(): ApiError {
   return new ApiError(WAF_VERIFICATION_REQUIRED, 'S1 要求人机验证，请前往原页面完成验证后返回', 502)
 }
 
-async function fetchTextDirect(targetUrl: string, accept: string): Promise<ProxyResult> {
+async function handleWafChallenge(autoReloadOnWaf: boolean): Promise<never> {
+  if (autoReloadOnWaf) await tryAutoReloadForWaf()
+  throw wafError()
+}
+
+async function fetchTextDirect(
+  targetUrl: string,
+  accept: string,
+  options: ProxyFetchOptions = {},
+): Promise<ProxyResult> {
+  const autoReloadOnWaf = options.autoReloadOnWaf ?? true
+
   if (shouldUseGmMobileTransport()) {
     const response = await gmRequest({
       method: 'GET',
@@ -62,10 +79,13 @@ async function fetchTextDirect(targetUrl: string, accept: string): Promise<Proxy
     })
     const html = response.responseText ?? ''
     const tengine = parseRawHeader(response.responseHeaders, 'x-tengine-error')
-    if (isWafHeader(tengine) || isWafChallengeHtml(html)) throw wafError()
+    if (isWafHeader(tengine) || isWafChallengeHtml(html)) {
+      await handleWafChallenge(autoReloadOnWaf)
+    }
     if (response.status < 200 || response.status >= 300) {
       throw new ApiError(`http_${response.status}`, `上游返回 ${response.status}`, response.status)
     }
+    clearWafReloadGuard()
     return {
       url: response.finalUrl || targetUrl,
       status: response.status,
@@ -76,13 +96,16 @@ async function fetchTextDirect(targetUrl: string, accept: string): Promise<Proxy
   const response = await fetch(targetUrl, { credentials: 'same-origin', redirect: 'follow' })
   if (isWafHeader(response.headers.get('x-tengine-error'))) {
     await response.body?.cancel().catch(() => undefined)
-    throw wafError()
+    await handleWafChallenge(autoReloadOnWaf)
   }
   const html = await response.text()
-  if (isWafChallengeHtml(html)) throw wafError()
+  if (isWafChallengeHtml(html)) {
+    await handleWafChallenge(autoReloadOnWaf)
+  }
   if (!response.ok) {
     throw new ApiError(`http_${response.status}`, `上游返回 ${response.status}`, response.status)
   }
+  clearWafReloadGuard()
   return {
     url: response.url || targetUrl,
     status: response.status,
@@ -90,12 +113,12 @@ async function fetchTextDirect(targetUrl: string, accept: string): Promise<Proxy
   }
 }
 
-export async function proxyFetch(targetUrl: string): Promise<ProxyResult> {
-  return fetchTextDirect(targetUrl, HTML_ACCEPT)
+export async function proxyFetch(targetUrl: string, options?: ProxyFetchOptions): Promise<ProxyResult> {
+  return fetchTextDirect(targetUrl, HTML_ACCEPT, options)
 }
 
-export async function proxyJson<T>(targetUrl: string): Promise<T> {
-  const result = await fetchTextDirect(targetUrl, 'application/json, text/plain, */*')
+export async function proxyJson<T>(targetUrl: string, options?: ProxyFetchOptions): Promise<T> {
+  const result = await fetchTextDirect(targetUrl, 'application/json, text/plain, */*', options)
   try {
     return JSON.parse(result.html) as T
   } catch {

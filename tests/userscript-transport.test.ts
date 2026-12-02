@@ -2,8 +2,10 @@ import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { apiFetch, getAppToken, setAppToken } from '@/lib/api'
 import { proxyFetch } from '@/lib/proxy'
+import { detectSession } from '@/lib/session'
 import { WAF_VERIFICATION_REQUIRED } from '@/lib/waf'
 import { setWorkerOrigin } from '@/lib/workerOrigin'
+import * as host from '@/userscript/host'
 
 const originalUa = navigator.userAgent
 
@@ -105,5 +107,31 @@ describe('userscript transport & Worker API client', () => {
     })
     expect(fetchSpy.mock.calls[0]![1].keepalive).toBe(true)
     expect(fetchSpy.mock.calls[1]![1].keepalive).toBeUndefined()
+  })
+
+  it('triggers auto WAF reload on user requests, clears guard on success, and keeps detectSession silent', async () => {
+    setUa('Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) Mobile/15E148 Safari/604.1')
+    const reloadSpy = vi.spyOn(host, 'tryAutoReloadForWaf').mockResolvedValue(undefined)
+    const clearSpy = vi.spyOn(host, 'clearWafReloadGuard')
+
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('blocked', {
+      status: 200,
+      headers: { 'x-tengine-error': 'denied by http_security_level' },
+    })))
+
+    // 后台登录态探测命中 WAF 时不主动触发整页刷新
+    expect(await detectSession()).toBeNull()
+    expect(reloadSpy).not.toHaveBeenCalled()
+
+    // 常规内容请求命中 WAF 时触发自动刷新
+    await expect(proxyFetch('https://stage1st.com/2b/forum.php?mod=forumdisplay&fid=75&mobile=2')).rejects.toMatchObject({
+      code: WAF_VERIFICATION_REQUIRED,
+    })
+    expect(reloadSpy).toHaveBeenCalledTimes(1)
+
+    // 正常响应后清除熔断记录
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('<body class="pg_forumdisplay">ok</body>', { status: 200 })))
+    await proxyFetch('https://stage1st.com/2b/forum.php?mod=forumdisplay&fid=75&mobile=2')
+    expect(clearSpy).toHaveBeenCalledTimes(1)
   })
 })

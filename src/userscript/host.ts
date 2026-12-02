@@ -3,7 +3,33 @@ import { isWafChallengeHtml } from '@/lib/waf'
 
 const ACTIVATION_PARAM = 's1r'
 const ROUTE_STORAGE_KEY = 's1r:route'
+const WAF_RELOAD_STORAGE_KEY = 's1r:waf-reload'
+const WAF_RELOAD_COOLDOWN_MS = 20_000
+const WAF_ROUTE_RESTORE_TTL_MS = 10 * 60 * 1000
+const WAF_RELOAD_FALLBACK_MS = 2_500
+const MAX_CONSECUTIVE_WAF_RELOADS = 2
 const LAUNCHER_ID = 's1r-entry-launcher'
+
+interface WafReloadState {
+  at: number
+  sawWaf: boolean
+  restoreRoute: boolean
+  attempts: number
+}
+
+export interface AutoWafReloadOptions {
+  now?: number
+  hostname?: string
+  href?: string
+  reload?: () => void
+  fallbackDelayMs?: number
+}
+
+let autoReloadPending = false
+
+export function isUpstreamHost(hostname = window.location.hostname): boolean {
+  return hostname === 'stage1st.com' || hostname.endsWith('.stage1st.com')
+}
 
 export function isReaderActivated(href = window.location.href): boolean {
   try {
@@ -22,7 +48,76 @@ export function isWafPage(doc: Document = document): boolean {
   return isWafChallengeHtml(doc.documentElement?.outerHTML ?? '')
 }
 
-export function resolveInitialRoute(href = window.location.href): string {
+function readSavedRoute(): string | null {
+  try {
+    const saved = sessionStorage.getItem(ROUTE_STORAGE_KEY)
+    if (saved && /^\/(?:f\/\d+|t\/\d+(?:\/\d+)?|history(?:\/t\/\d+(?:\/\d+)?)?)$/.test(saved)) {
+      return saved
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return null
+}
+
+function readWafReloadState(): WafReloadState | null {
+  try {
+    const raw = sessionStorage.getItem(WAF_RELOAD_STORAGE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<WafReloadState> | null
+    if (!parsed || typeof parsed.at !== 'number' || !Number.isFinite(parsed.at)) return null
+    return {
+      at: parsed.at,
+      sawWaf: Boolean(parsed.sawWaf),
+      restoreRoute: Boolean(parsed.restoreRoute),
+      attempts: typeof parsed.attempts === 'number' && parsed.attempts > 0 ? parsed.attempts : 1,
+    }
+  } catch {
+    return null
+  }
+}
+
+function writeWafReloadState(state: WafReloadState): void {
+  try {
+    sessionStorage.setItem(WAF_RELOAD_STORAGE_KEY, JSON.stringify(state))
+  } catch {
+    // ignore storage errors
+  }
+}
+
+/** 任意上游请求成功或测试复位时清除自动刷新熔断记录。 */
+export function clearWafReloadGuard(): void {
+  autoReloadPending = false
+  try {
+    sessionStorage.removeItem(WAF_RELOAD_STORAGE_KEY)
+  } catch {
+    // ignore storage errors
+  }
+}
+
+/** 启动守卫确认当前页确为 WAF 滑块页时记录，表示刷新已生效而非无效循环。 */
+export function markWafPageEncountered(now = Date.now()): void {
+  const previous = readWafReloadState()
+  if (!previous) return
+  writeWafReloadState({
+    ...previous,
+    at: now,
+    sawWaf: true,
+    restoreRoute: true,
+  })
+}
+
+export function resolveInitialRoute(href = window.location.href, now = Date.now()): string {
+  const wafState = readWafReloadState()
+  if (wafState?.restoreRoute) {
+    // 消费掉一次性路由恢复标记，但保留冷却时间戳直到上游请求成功
+    writeWafReloadState({ ...wafState, restoreRoute: false })
+    if (now - wafState.at < WAF_ROUTE_RESTORE_TTL_MS) {
+      const saved = readSavedRoute()
+      if (saved) return saved
+    }
+  }
+
   try {
     const target = classifyLink(href, href)
     if (target.kind === 'thread') {
@@ -35,16 +130,7 @@ export function resolveInitialRoute(href = window.location.href): string {
     // fallback to sessionStorage
   }
 
-  try {
-    const saved = sessionStorage.getItem(ROUTE_STORAGE_KEY)
-    if (saved && /^\/(?:f\/\d+|t\/\d+(?:\/\d+)?|history(?:\/t\/\d+(?:\/\d+)?)?)$/.test(saved)) {
-      return saved
-    }
-  } catch {
-    // ignore storage errors
-  }
-
-  return '/'
+  return readSavedRoute() ?? '/'
 }
 
 export function saveLastRoute(pathname: string): void {
@@ -73,9 +159,80 @@ export function exitToNativeS1(targetUrl?: string): void {
   window.location.href = targetUrl ?? buildNativeS1Url()
 }
 
-/** 刷新当前阅读器地址，让 S1 下发人机验证页；滑块完成后会自动回到同一地址并重进阅读器。 */
-export function reloadForVerification(): void {
+function triggerPageReloadForWaf(href = window.location.href): void {
+  try {
+    const url = new URL(href)
+    // 若仅通过 #s1r 激活，补上 ?s1r=1 避免 WAF 302 重定向丢失 hash
+    if (url.searchParams.get(ACTIVATION_PARAM) !== '1') {
+      window.location.href = buildReaderEntryUrl(href)
+      return
+    }
+  } catch {
+    // fallback to reload
+  }
   window.location.reload()
+}
+
+/** 刷新当前阅读器地址，让 S1 下发人机验证页；滑块完成后会自动回到同一地址并恢复原路由。 */
+export function reloadForVerification(): void {
+  autoReloadPending = true
+  writeWafReloadState({
+    at: Date.now(),
+    sawWaf: false,
+    restoreRoute: true,
+    attempts: 1,
+  })
+  triggerPageReloadForWaf()
+}
+
+/**
+ * 命中 WAF 时尝试自动刷新当前页面进入人机验证：
+ * - 仅在 stage1st.com 且阅读器已激活时生效；
+ * - 并发命中只触发一次刷新；
+ * - 冷却期内若上次刷新未进入 WAF 页（防缓存/UA 差异引发死循环），或连续两次仍未恢复，则停止自动刷新并返回 false。
+ */
+export function requestAutoWafReload(options: AutoWafReloadOptions = {}): boolean {
+  const now = options.now ?? Date.now()
+  const hostname = options.hostname ?? window.location.hostname
+  const href = options.href ?? window.location.href
+  if (!isUpstreamHost(hostname) || !isReaderActivated(href)) return false
+
+  if (autoReloadPending) return true
+
+  const previous = readWafReloadState()
+  const withinCooldown = previous !== null && now - previous.at < WAF_RELOAD_COOLDOWN_MS
+  if (withinCooldown && (!previous.sawWaf || previous.attempts >= MAX_CONSECUTIVE_WAF_RELOADS)) {
+    return false
+  }
+
+  const attempts = withinCooldown ? previous.attempts + 1 : 1
+  autoReloadPending = true
+  writeWafReloadState({
+    at: now,
+    sawWaf: false,
+    restoreRoute: true,
+    attempts,
+  })
+
+  const reload = options.reload ?? (() => triggerPageReloadForWaf(href))
+  try {
+    reload()
+  } catch {
+    autoReloadPending = false
+    return false
+  }
+  return true
+}
+
+/**
+ * 自动刷新已触发时短暂等待浏览器卸载页面，避免跳转前顶部闪现红字报错；
+ * 若刷新被浏览器阻止或取消，超时后恢复状态并返回，交由调用方抛出 WAF 错误兜底。
+ */
+export async function tryAutoReloadForWaf(options: AutoWafReloadOptions = {}): Promise<void> {
+  if (!requestAutoWafReload(options)) return
+  const delay = options.fallbackDelayMs ?? WAF_RELOAD_FALLBACK_MS
+  await new Promise((resolve) => setTimeout(resolve, delay))
+  autoReloadPending = false
 }
 
 /** 在原生 S1 页面右下角挂一个轻量入口按钮，方便随时进入阅读器（登录或过完滑块后一键返回）。 */

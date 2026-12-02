@@ -3,22 +3,28 @@ import { createAppRouter, parseSearchString, stringifySearchObject } from '@/app
 import {
   buildNativeS1Url,
   buildReaderEntryUrl,
+  clearWafReloadGuard,
   isReaderActivated,
   isWafPage,
+  markWafPageEncountered,
   mountEntryLauncher,
+  requestAutoWafReload,
   resolveInitialRoute,
   saveLastRoute,
   takeoverDocument,
+  tryAutoReloadForWaf,
 } from '@/userscript/host'
 
 beforeEach(() => {
   sessionStorage.clear()
+  clearWafReloadGuard()
   document.head.innerHTML = ''
   document.body.innerHTML = ''
 })
 
 afterEach(() => {
   sessionStorage.clear()
+  clearWafReloadGuard()
   document.head.innerHTML = ''
   document.body.innerHTML = ''
 })
@@ -92,5 +98,60 @@ describe('userscript host & light-DOM takeover', () => {
     } finally {
       spy.mockRestore()
     }
+  })
+
+  it('auto-reloads on WAF only on activated stage1st host and deduplicates concurrent triggers', () => {
+    const reload = vi.fn()
+    const href = 'https://stage1st.com/2b/?s1r=1'
+
+    expect(requestAutoWafReload({ hostname: 'localhost', href, reload })).toBe(false)
+    expect(requestAutoWafReload({ hostname: 'stage1st.com', href: 'https://stage1st.com/2b/', reload })).toBe(false)
+    expect(reload).not.toHaveBeenCalled()
+
+    expect(requestAutoWafReload({ hostname: 'stage1st.com', href, now: 1_000, reload })).toBe(true)
+    expect(requestAutoWafReload({ hostname: 'stage1st.com', href, now: 1_010, reload })).toBe(true)
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('stops auto-reload loop when previous reload did not land on a WAF page, and resets after WAF or success', async () => {
+    const reload = vi.fn()
+    const href = 'https://stage1st.com/2b/?s1r=1'
+
+    // 第一次触发自动刷新
+    await tryAutoReloadForWaf({ hostname: 'stage1st.com', href, now: 1_000, reload, fallbackDelayMs: 0 })
+    expect(reload).toHaveBeenCalledTimes(1)
+
+    // 模拟重载后未命中 WAF 页（sawWaf=false），冷却期内再次遇到 WAF 必须熔断
+    expect(requestAutoWafReload({ hostname: 'stage1st.com', href, now: 5_000, reload })).toBe(false)
+    expect(reload).toHaveBeenCalledTimes(1)
+
+    // 若确实进入过 WAF 页，允许再试一次；连续达到上限后也会熔断
+    markWafPageEncountered(6_000)
+    await tryAutoReloadForWaf({ hostname: 'stage1st.com', href, now: 7_000, reload, fallbackDelayMs: 0 })
+    expect(reload).toHaveBeenCalledTimes(2)
+    markWafPageEncountered(8_000)
+    expect(requestAutoWafReload({ hostname: 'stage1st.com', href, now: 9_000, reload })).toBe(false)
+
+    // 任意上游请求成功清空熔断后，重新允许自动刷新
+    clearWafReloadGuard()
+    expect(requestAutoWafReload({ hostname: 'stage1st.com', href, now: 10_000, reload })).toBe(true)
+    expect(reload).toHaveBeenCalledTimes(3)
+  })
+
+  it('restores saved SPA route instead of entry URL right after a WAF reload', () => {
+    const reload = vi.fn()
+    saveLastRoute('/t/99999/4')
+    requestAutoWafReload({
+      hostname: 'stage1st.com',
+      href: 'https://stage1st.com/2b/thread-2294944-3-1.html?s1r=1',
+      now: 1_000,
+      reload,
+    })
+    markWafPageEncountered(2_000)
+
+    // 返回阅读器时优先恢复触发 WAF 前正在浏览的路由
+    expect(resolveInitialRoute('https://stage1st.com/2b/thread-2294944-3-1.html?s1r=1', 5_000)).toBe('/t/99999/4')
+    // 一次性标记消费后，普通访问仍优先解析入口 URL
+    expect(resolveInitialRoute('https://stage1st.com/2b/thread-2294944-3-1.html?s1r=1', 6_000)).toBe('/t/2294944/3')
   })
 })

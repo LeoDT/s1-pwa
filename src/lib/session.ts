@@ -46,7 +46,8 @@ export async function clearSession(): Promise<void> {
  */
 export async function detectSession(): Promise<Session | null> {
   try {
-    const result = await proxyFetch(upstreamUrl('forum.php', { mobile: 2 }))
+    // 后台登录态探测命中 WAF 时静默回退缓存，不打断纯本地页面（如浏览历史）
+    const result = await proxyFetch(upstreamUrl('forum.php', { mobile: 2 }), { autoReloadOnWaf: false })
     const uid = parseUid(result.html)
     if (uid === 0) {
       await clearSession()

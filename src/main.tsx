@@ -6,9 +6,12 @@ import { createAppRouter } from '@/app/router'
 import { ImageLightbox } from '@/components/ImageLightbox'
 import { pruneImageDimensions } from '@/lib/imageDimensions'
 import { applyPrefs, getPrefs } from '@/lib/prefs'
+import { isVerificationRequired } from '@/lib/waf'
 import {
   isReaderActivated,
+  isUpstreamHost,
   isWafPage,
+  markWafPageEncountered,
   mountEntryLauncher,
   takeoverDocument,
 } from '@/userscript/host'
@@ -21,7 +24,7 @@ function mountApp(container: HTMLElement): void {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: {
-        retry: 1,
+        retry: (failureCount, error) => !isVerificationRequired(error) && failureCount < 1,
         staleTime: 30_000,
         refetchOnWindowFocus: false,
       },
@@ -107,14 +110,13 @@ function boot(): void {
     }
 
     // 命中 S1 阿里云 ESA 滑块页时直接放行，确保用户能完成验证
-    if (waf) return
+    if (waf) {
+      markWafPageEncountered()
+      return
+    }
 
     // 本地开发（vite dev，不在 stage1st.com）直接挂载到 #root
-    const isUpstreamHost =
-      window.location.hostname === 'stage1st.com' ||
-      window.location.hostname.endsWith('.stage1st.com')
-
-    if (!isUpstreamHost) {
+    if (!isUpstreamHost()) {
       const devRoot = document.getElementById('root')
       if (devRoot) {
         const style = document.createElement('style')

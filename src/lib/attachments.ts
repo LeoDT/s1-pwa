@@ -3,12 +3,14 @@
  */
 import { ApiError } from './api'
 import { isWafHeader, WAF_VERIFICATION_REQUIRED } from './waf'
+import { clearWafReloadGuard, tryAutoReloadForWaf } from '@/userscript/host'
 
 export async function downloadAttachment(url: string, fallbackName: string): Promise<void> {
   const response = await fetch(url, { credentials: 'same-origin', redirect: 'follow' })
 
   if (isWafHeader(response.headers.get('x-tengine-error'))) {
     await response.body?.cancel().catch(() => undefined)
+    await tryAutoReloadForWaf()
     throw new ApiError(WAF_VERIFICATION_REQUIRED, 'S1 要求人机验证，请前往原页面完成验证后返回', 502)
   }
 
@@ -16,6 +18,7 @@ export async function downloadAttachment(url: string, fallbackName: string): Pro
     throw new ApiError(`http_${response.status}`, `附件下载失败（${response.status}）`, response.status)
   }
 
+  clearWafReloadGuard()
   const blob = await response.blob()
   const filename = filenameFromDisposition(response.headers.get('content-disposition')) ?? fallbackName
   saveBlob(blob, filename)
